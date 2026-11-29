@@ -12,7 +12,7 @@ from app.documents.registry import get_all_specs
 
 
 class TestPageStrategyPerType:
-    """Configured pages per type (PGZ-164 page strategy table)."""
+    """Configured pages per type."""
 
     @pytest.mark.parametrize(
         ("doc_type", "total", "expected"),

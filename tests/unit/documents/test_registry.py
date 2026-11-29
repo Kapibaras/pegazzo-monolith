@@ -120,7 +120,7 @@ class TestRegistrationHelpers:
 
 
 class TestExtractionDefinitions:
-    """Types with fields carry what the extraction prompt needs (PGZ-164)."""
+    """Types with fields carry what the extraction prompt needs."""
 
     @pytest.mark.parametrize(
         "name",

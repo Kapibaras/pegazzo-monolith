@@ -1,11 +1,3 @@
-"""Opt-in integration test against the real Gemini API (skipped by default, never runs in CI).
-
-Run it with a real key and a sample document (values are not printed):
-
-    RUN_GEMINI_INTEGRATION=1 GEMINI_SAMPLE_TYPE=ine GEMINI_SAMPLE_FILES="front.jpg;back.jpg" \
-        pipenv run pytest tests/integration -q --no-cov
-"""
-
 import asyncio
 import mimetypes
 import os

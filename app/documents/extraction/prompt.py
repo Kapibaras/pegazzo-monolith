@@ -1,9 +1,3 @@
-"""Prompt builder of the extraction service.
-
-The declared type is only a hint: the model always reports the type it sees (``detected_type``), the issuing state
-and where the expiry comes from (``expiry_source``), and fills the fields of the declared type.
-"""
-
 from typing import Any
 
 from app.documents.extraction.errors import ExtractionError

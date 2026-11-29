@@ -12,7 +12,6 @@ JPEG = b"\xff\xd8\xff\xe0 fake jpeg bytes"
 
 
 def make_pdf(pages: int) -> bytes:
-    """Build a PDF with *pages* blank pages."""
     writer = PdfWriter()
     for _ in range(pages):
         writer.add_blank_page(width=200, height=200)
@@ -29,7 +28,6 @@ def make_response(
     output_tokens: int = 200,
     thought_tokens: int = 300,
 ) -> types.GenerateContentResponse:
-    """Build a real SDK response with *payload* as the JSON text."""
     text = payload if isinstance(payload, str) else json.dumps(payload)
     return types.GenerateContentResponse(
         candidates=[types.Candidate(content=types.Content(role="model", parts=[types.Part(text=text)]), finish_reason=finish)],
@@ -44,7 +42,6 @@ def make_response(
 
 @pytest.fixture
 def genai_client():
-    """Fake SDK client: ``client.aio.models.generate_content`` is an AsyncMock."""
     client = MagicMock()
     client.aio.models.generate_content = AsyncMock()
     return client

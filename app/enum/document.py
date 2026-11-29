@@ -64,11 +64,11 @@ class DocumentErrorReason(StrEnum):
 
 
 class ExpirySource(StrEnum):
-    """Where the expiry of an extracted document comes from (returned by the extraction service, PGZ-164)."""
+    """Where the expiry of an extracted document comes from."""
 
-    PRINTED = "printed"  # the document prints an expiry / validity end date
-    RULE = "rule"  # nothing printed; the expiry follows from a rule applied later (PGZ-171)
-    NONE = "none"  # the document does not expire
+    PRINTED = "printed"
+    RULE = "rule"
+    NONE = "none"
 
 
 class AnalysisStatus(StrEnum):

@@ -188,8 +188,8 @@ class TestParseOutput:
         parsed = parse_output(json.dumps(output), "ine")
 
         assert parsed.unreadable_fields == ["curp"]
-        assert parsed.fields["curp"] is None  # printed but not legible: never kept as a guess
-        assert parsed.fields["section"] is None  # not printed: fine
+        assert parsed.fields["curp"] is None
+        assert parsed.fields["section"] is None
         assert "section" not in parsed.unreadable_fields
 
     @pytest.mark.parametrize("value", [None, "curp", {"curp": True}])

@@ -1,9 +1,3 @@
-"""Page strategy: which pages of a PDF are sent to the provider.
-
-Each type sets ``default_pages`` in its JSON definition: ``"all"`` or ``{"first": n, "last": m}``. Types without it use
-``ExtractionConfig.DEFAULT_PAGES``. Uploads have no page-count limit, only the size limit.
-"""
-
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Any

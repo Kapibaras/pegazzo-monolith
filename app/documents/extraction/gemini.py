@@ -1,9 +1,3 @@
-"""Gemini implementation of ``DocumentExtractor`` (official ``google-genai`` SDK, async client).
-
-Files are always sent inline as bytes (``Part.from_bytes``); nothing is uploaded to the Files API. The SDK runs with
-its default "never retry" policy: retries belong to the analysis endpoint (PGZ-124).
-"""
-
 import asyncio
 import json
 import time
@@ -85,12 +79,7 @@ def _clean(value: Any) -> str | None:
 
 
 def parse_output(text: str, declared_type: str) -> ParsedOutput:
-    """Parse and validate the model output.
-
-    Missing fields become ``None`` and unknown keys are dropped. ``unreadable_fields`` keeps only known field names and
-    their values are forced to ``None`` (printed but not legible is never guessed). Raises ``ExtractionError`` when the
-    output is not a JSON object.
-    """
+    """Parse and validate the model output against the declared type."""
     try:
         data = json.loads(text)
     except (TypeError, ValueError) as ex:
@@ -131,7 +120,7 @@ def _map_api_error(ex: genai_errors.APIError) -> Exception:
 
 
 class GeminiExtractor:
-    """Extract one analysis with Gemini. The SDK client is created on first use (the key is only needed then)."""
+    """Gemini implementation of DocumentExtractor."""
 
     def __init__(self, client: Any = None, model: str | None = None, timeout_seconds: float | None = None):
         self._client = client
@@ -253,7 +242,7 @@ def _usage(response: Any) -> tuple[int, int]:
 
 
 class CallLog:
-    """One structured log line per provider call. Never holds extracted values, file contents, URLs or the key."""
+    """One structured log line per provider call."""
 
     def __init__(self, options: ExtractionOptions, declared_type: str, model: str, files: int, pages_sent: int):
         self.entry: dict[str, Any] = {
@@ -280,7 +269,6 @@ class CallLog:
         if error is None:
             self.entry["outcome"] = "ok"
             self.entry["detected_type"] = parsed.detected_type if parsed else None
-            # Names only (not personal data): printed fields the model could not read.
             self.entry["unreadable_fields"] = parsed.unreadable_fields if parsed else []
             logger.info("document_extraction_call %s", json.dumps(self.entry))
         else:
@@ -294,5 +282,5 @@ class CallLog:
 
 @cache
 def get_document_extractor() -> GeminiExtractor:
-    """Return the shared extractor used by the analysis pipeline (PGZ-124)."""
+    """Return the shared document extractor."""
     return GeminiExtractor()

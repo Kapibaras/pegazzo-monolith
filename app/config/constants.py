@@ -15,21 +15,14 @@ class DocumentConfig:
 
 
 class ExtractionConfig:
-    """Gemini extraction service configuration (PGZ-164). Model, key and timeout live in ``AI`` (env)."""
+    """Gemini extraction service configuration."""
 
-    # TODO: confirm against Google's current price list (ai.google.dev/gemini-api/docs/pricing). Values used in the
-    # PoC for Gemini 3.6 Flash, paid tier, USD per 1M tokens; output includes the thinking tokens.
-    # Each entry: (last day the price applies, input price, output price); None = open ended.
     GEMINI_PRICES = (
         ("2026-12-31", 0.75, 3.75),
         (None, 1.50, 7.50),
     )
-    # Gemini 3.x thinks before answering and those tokens count inside this cap; a low cap truncates the JSON.
     MAX_OUTPUT_TOKENS = 8192
-    # Inline request limit of the Gemini API: 100 MB per request, 50 MB for PDFs (file input methods docs). Older
-    # pages still say 20 MB, so verify in staging. Files are always sent inline (no Files API).
     INLINE_REQUEST_MAX_BYTES = 50 * 1024 * 1024
-    # Pages sent when a type has no ``default_pages`` in its JSON definition.
     DEFAULT_PAGES: ClassVar[dict[str, int]] = {"first": 3}
     SUPPORTED_MIME_TYPES = frozenset({"application/pdf", "image/jpeg", "image/png", "image/webp"})
 
