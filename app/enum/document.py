@@ -62,15 +62,7 @@ class DocumentErrorReason(StrEnum):
 
 
 class AnalysisStatus(StrEnum):
-    """Lifecycle of a temporary ``document_analysis`` (not to be confused with ``DocumentAnalysisStatus``).
-
-    Status machine::
-
-        uploaded → analyzed | rejected | failed → consumed
-        uploaded → consumed  (evidence-only types, e.g. plates)
-
-    Not consumed analyses are deleted by the cleanup task after 24 hours.
-    """
+    """Lifecycle of a temporary document analysis."""
 
     UPLOADED = "uploaded"
     ANALYZED = "analyzed"

@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.errors.database import DBOperationError
 from app.models import Document, DocumentAnalysis
@@ -32,6 +32,19 @@ class TestDocumentAnalysisRepository:
         found = repo.get_many_for_update([first.id, second.id, uuid.uuid4()])
 
         assert set(found) == {first.id, second.id}
+
+    def test_get_many_refreshes_rows_already_loaded(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new(status="analyzed"))
+        other = sessionmaker(bind=analysis_db.get_bind())()
+        other.get(DocumentAnalysis, analysis.id).status = "consumed"
+        other.commit()
+        other.close()
+
+        found = repo.get_many_for_update([analysis.id])
+
+        assert found[analysis.id] is analysis
+        assert analysis.status == "consumed"
 
     def test_get_many_with_no_ids(self, analysis_db):
         assert DocumentAnalysisRepository(analysis_db).get_many_for_update([]) == {}

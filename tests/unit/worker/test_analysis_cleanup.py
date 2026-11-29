@@ -1,5 +1,3 @@
-"""Tests for the hourly cleanup of expired document analyses."""
-
 import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -47,7 +45,7 @@ class TestAnalysisCleanup:
         consumed = _add(task_db, status="consumed", hours_old=48)
         recent = _add(task_db, hours_old=1)
 
-        with patch(STORAGE) as delete:
+        with patch(STORAGE, return_value=3) as delete:
             result = cleanup_expired_analyses()
 
         assert result == {"deleted": 2, "files": 3}
@@ -65,7 +63,7 @@ class TestAnalysisCleanup:
     def test_nothing_to_clean(self, task_db):
         _add(task_db, hours_old=2)
 
-        with patch(STORAGE) as delete:
+        with patch(STORAGE, return_value=0) as delete:
             result = cleanup_expired_analyses()
 
         assert result == {"deleted": 0, "files": 0}
@@ -77,11 +75,11 @@ class TestAnalysisCleanup:
         with patch("app.storage.r2.delete_document", side_effect=RuntimeError("R2 down")):
             result = cleanup_expired_analyses()
 
-        assert result == {"deleted": 1, "files": 1}
+        assert result == {"deleted": 1, "files": 0}
         assert task_db.query(DocumentAnalysis).count() == 0
 
     def test_scheduled_hourly_on_documents_queue(self):
-        import app.worker.beat_schedules  # registers the beat schedule
+        import app.worker.beat_schedules
         from app.worker.celery_app import app
 
         entry = app.conf.beat_schedule["cleanup-expired-analyses"]

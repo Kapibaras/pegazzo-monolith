@@ -1,18 +1,9 @@
-"""Temporary document analysis: upload URLs and promotion to final documents (PGZ-179).
-
-Lifecycle of an analysis::
-
-    uploaded → analyzed | rejected | failed → consumed
-    uploaded → consumed  (evidence-only types, e.g. plates)
-
-Temporary files live under ``private/tmp/analysis/{analysis_id}/{index}.{ext}``. Not consumed analyses older than
-24 hours are removed by the cleanup task; the R2 lifecycle rule on ``private/tmp/`` is the safety net.
-"""
-
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
+
+from botocore.exceptions import ClientError
 
 from app.auth import AuthUser
 from app.config.constants import DocumentConfig
@@ -24,6 +15,7 @@ from app.errors.document import InvalidContentTypeException
 from app.errors.document_analysis import (
     AnalysisConsumedException,
     AnalysisDuplicatedException,
+    AnalysisFileChangedException,
     AnalysisFileMissingException,
     AnalysisNotAnalyzedException,
     AnalysisNotFoundException,
@@ -195,14 +187,7 @@ class DocumentAnalysisService:
         final_values: dict[uuid.UUID, FinalValues],
         caller: AuthUser,
     ) -> PromotionResult:
-        """Turn confirmed analyses into final documents of an entity, inside the caller's transaction.
-
-        Never commits: documents, links and the ``consumed`` status are only flushed. Order: validate everything →
-        copy the files to their final keys → DB writes → (caller commits) → ``finalize_promotion`` deletes the
-        temporary files. If the caller's commit or anything after this call fails, the caller rolls back and calls
-        ``rollback_promotion``. If this call itself fails, it removes the files it already copied before raising, so
-        nothing is created and the temporary files stay for a retry.
-        """
+        """Turn confirmed analyses into final documents of an entity inside the caller's transaction; never commits."""
         manual_ids = set(manual_analysis_ids)
         if manual_ids and caller.role != Role.OWNER:
             raise ManualEntryRequiresOwnerException
@@ -221,17 +206,27 @@ class DocumentAnalysisService:
         ]
 
         for analysis in selected:
+            requires_etag = analysis.id not in manual_ids and is_ai_analyzable(analysis.declared_type)
             for index, file in enumerate(analysis.files):
-                if r2.head_document(file["key"]) is None:
+                stored = r2.head_document(file["key"])
+                if stored is None:
                     raise AnalysisFileMissingException(analysis.id, index)
+                expected = file.get("etag")
+                if (requires_etag and not expected) or (expected and stored.etag != expected):
+                    raise AnalysisFileChangedException(analysis.id, index)
 
         result = PromotionResult()
         try:
             planned: list[tuple[DocumentAnalysis, dict, str]] = []
             for analysis in selected:
-                for file in analysis.files:
+                for index, file in enumerate(analysis.files):
                     final_key = f"{entity_type.value}/{entity_id}/{uuid.uuid4()}.{extension_for(file['content_type'])}"
-                    r2.copy_document(file["key"], final_key)
+                    try:
+                        r2.copy_document(file["key"], final_key, if_match=file.get("etag"))
+                    except ClientError as ex:
+                        if r2.is_precondition_failed(ex):
+                            raise AnalysisFileChangedException(analysis.id, index) from ex
+                        raise
                     result.final_keys.append(final_key)
                     planned.append((analysis, file, final_key))
 
@@ -318,14 +313,12 @@ class DocumentAnalysisService:
             attempts=0,
         )
         if manual:
-            # The file is evidence only; every field of the section was typed by the owner.
             document.status = DocumentAnalysisStatus.NOT_ANALYZED.value
             document.extracted_fields = None
             document.expiry_date = final.expiry_date
             document.verified_by = caller.username
             document.verified_at = now
         elif is_ai_analyzable(analysis.declared_type):
-            # The person confirmed the extracted data by saving the section.
             document.status = DocumentAnalysisStatus.VALID.value
             document.extracted_fields = _evaluation_fields(analysis.extracted_fields, final.fields)
             document.expiry_date = final.expiry_date or _prefill_expiry(analysis)

@@ -35,7 +35,6 @@ class Document(Base):
     model_version = Column(String(50), nullable=True)
     error_reason = Column(String(50), nullable=True)
 
-    # Temporary analysis this document was promoted from (PGZ-179); files of one analysis share it (e.g. INE sides)
     analysis_id = Column(
         Uuid,
         ForeignKey("document_analysis.id", ondelete="SET NULL"),

@@ -1,9 +1,3 @@
-"""Real SQLite session with only the tables of the document analysis flow.
-
-The full schema cannot be created on SQLite (PostgreSQL ARRAY columns), and foreign keys are not enforced, so the
-entity tables (car, driver, ...) are not needed for the link rows.
-"""
-
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
