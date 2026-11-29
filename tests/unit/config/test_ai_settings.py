@@ -1,8 +1,12 @@
 import importlib
+from unittest.mock import patch
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app.config import variables
+from app.config import AI, validation, variables
+from app.config.validation import validate_ai_settings
+from app.main import app
 
 AI_ENV_VARS = (
     "GOOGLE_API_KEY",
@@ -16,19 +20,11 @@ FAKE_KEY = "fake-google-api-key-for-tests"
 
 @pytest.fixture
 def load_ai(monkeypatch):
-    """Reload the settings module with a controlled env (ignoring any local .env) and restore it afterwards."""
     monkeypatch.setattr("dotenv.load_dotenv", lambda *_args, **_kwargs: None)
     for name in AI_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
 
-    def _load(environment: str = "LOCAL", **env: str):
-        monkeypatch.setenv("ENVIRONMENT", environment)
-        if environment != "LOCAL":
-            # Unrelated required settings, so the reload itself does not fail outside LOCAL.
-            monkeypatch.setenv("DATABASE_URL", "sqlite:///./test.db")
-            monkeypatch.setenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
-            monkeypatch.setenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
-            monkeypatch.setenv("JWT_SECRET_KEY", "test-secret")
+    def _load(**env: str):
         for name, value in env.items():
             monkeypatch.setenv(name, value)
         return importlib.reload(variables).AI
@@ -38,81 +34,122 @@ def load_ai(monkeypatch):
     importlib.reload(variables)
 
 
-def test_defaults(load_ai):
-    ai = load_ai()
-
-    assert ai.GOOGLE_API_KEY == ""
-    assert ai.GEMINI_MODEL == "gemini-3.6-flash"
-    assert ai.GEMINI_TIMEOUT_SECONDS == 20
-    assert ai.MAX_DOCUMENT_BYTES == 15 * 1024 * 1024
-    assert ai.RETRY_BUDGET_SECONDS == 20
-    ai.validate()
-
-
-def test_override_by_env(load_ai):
-    ai = load_ai(
-        GOOGLE_API_KEY=FAKE_KEY,
-        GEMINI_MODEL="gemini-other",
-        GEMINI_TIMEOUT_SECONDS="7.5",
-        AI_MAX_DOCUMENT_BYTES="2048",
-        AI_RETRY_BUDGET_SECONDS="30",
-    )
-
-    assert ai.GOOGLE_API_KEY == FAKE_KEY
-    assert ai.GEMINI_MODEL == "gemini-other"
-    assert ai.GEMINI_TIMEOUT_SECONDS == 7.5
-    assert ai.MAX_DOCUMENT_BYTES == 2048
-    assert ai.RETRY_BUDGET_SECONDS == 30
-    ai.validate()
+@pytest.fixture
+def ai_settings(monkeypatch):
+    monkeypatch.setattr(validation, "ENVIRONMENT", "LOCAL")
+    monkeypatch.setattr(AI, "GOOGLE_API_KEY", FAKE_KEY)
+    monkeypatch.setattr(AI, "GEMINI_TIMEOUT_SECONDS", 20.0)
+    monkeypatch.setattr(AI, "RETRY_BUDGET_SECONDS", 20.0)
+    monkeypatch.setattr(AI, "MAX_DOCUMENT_BYTES", 15 * 1024 * 1024)
+    return monkeypatch
 
 
-def test_validate_does_not_require_key_in_local(load_ai):
-    load_ai().validate()
+class TestAISettingsFromEnv:
+    """AI settings read from the environment."""
+
+    def test_defaults(self, load_ai):
+        ai = load_ai()
+
+        assert ai.GOOGLE_API_KEY == ""
+        assert ai.GEMINI_MODEL == "gemini-3.6-flash"
+        assert ai.GEMINI_TIMEOUT_SECONDS == 20
+        assert ai.MAX_DOCUMENT_BYTES == 15 * 1024 * 1024
+        assert ai.RETRY_BUDGET_SECONDS == 20
+
+    def test_override_by_env(self, load_ai):
+        ai = load_ai(
+            GOOGLE_API_KEY=FAKE_KEY,
+            GEMINI_MODEL="gemini-other",
+            GEMINI_TIMEOUT_SECONDS="7.5",
+            AI_MAX_DOCUMENT_BYTES="2048",
+            AI_RETRY_BUDGET_SECONDS="30",
+        )
+
+        assert ai.GOOGLE_API_KEY == FAKE_KEY
+        assert ai.GEMINI_MODEL == "gemini-other"
+        assert ai.GEMINI_TIMEOUT_SECONDS == 7.5
+        assert ai.MAX_DOCUMENT_BYTES == 2048
+        assert ai.RETRY_BUDGET_SECONDS == 30
+
+    def test_empty_variables_fall_back_to_defaults(self, load_ai):
+        ai = load_ai(**dict.fromkeys(AI_ENV_VARS, ""))
+
+        assert ai.GEMINI_MODEL == "gemini-3.6-flash"
+        assert ai.GEMINI_TIMEOUT_SECONDS == 20
+        assert ai.MAX_DOCUMENT_BYTES == 15 * 1024 * 1024
+        assert ai.RETRY_BUDGET_SECONDS == 20
 
 
-def test_validate_requires_key_outside_local(load_ai):
-    ai = load_ai(environment="PRODUCTION")
+@pytest.mark.usefixtures("ai_settings")
+class TestValidateAISettings:
+    """validate_ai_settings."""
 
-    with pytest.raises(ValueError, match="GOOGLE_API_KEY environment variable is required"):
-        ai.validate()
+    def test_valid_settings(self):
+        validate_ai_settings()
+
+    def test_key_not_required_in_local(self, ai_settings):
+        ai_settings.setattr(AI, "GOOGLE_API_KEY", "")
+
+        validate_ai_settings()
+
+    @pytest.mark.parametrize("environment", ["STAGING", "PRODUCTION"])
+    def test_key_required_outside_local(self, ai_settings, environment):
+        ai_settings.setattr(validation, "ENVIRONMENT", environment)
+        ai_settings.setattr(AI, "GOOGLE_API_KEY", "")
+
+        with pytest.raises(ValueError, match="GOOGLE_API_KEY environment variable is required"):
+            validate_ai_settings()
+
+    def test_passes_outside_local_with_key(self, ai_settings):
+        ai_settings.setattr(validation, "ENVIRONMENT", "PRODUCTION")
+
+        validate_ai_settings()
+
+    @pytest.mark.parametrize("timeout", [0, -1])
+    def test_rejects_non_positive_timeout(self, ai_settings, timeout):
+        ai_settings.setattr(AI, "GEMINI_TIMEOUT_SECONDS", timeout)
+
+        with pytest.raises(ValueError, match="GEMINI_TIMEOUT_SECONDS must be > 0") as exc:
+            validate_ai_settings()
+        assert FAKE_KEY not in str(exc.value)
+
+    def test_rejects_budget_lower_than_timeout(self, ai_settings):
+        ai_settings.setattr(AI, "GEMINI_TIMEOUT_SECONDS", 15.0)
+        ai_settings.setattr(AI, "RETRY_BUDGET_SECONDS", 10.0)
+
+        with pytest.raises(ValueError, match="AI_RETRY_BUDGET_SECONDS") as exc:
+            validate_ai_settings()
+        assert FAKE_KEY not in str(exc.value)
+
+    def test_accepts_budget_equal_to_timeout(self):
+        validate_ai_settings()
+
+    @pytest.mark.parametrize("size", [0, -5])
+    def test_rejects_non_positive_max_document_bytes(self, ai_settings, size):
+        ai_settings.setattr(AI, "MAX_DOCUMENT_BYTES", size)
+
+        with pytest.raises(ValueError, match="AI_MAX_DOCUMENT_BYTES must be > 0") as exc:
+            validate_ai_settings()
+        assert FAKE_KEY not in str(exc.value)
 
 
-def test_validate_passes_outside_local_with_key(load_ai):
-    load_ai(environment="STAGING", GOOGLE_API_KEY=FAKE_KEY).validate()
+class TestLifespan:
+    """FastAPI lifespan."""
 
+    def test_startup_runs_validation_and_database_check(self):
+        with (
+            patch("app.main.validate_ai_settings") as validate,
+            patch("app.main.test_connection") as check_db,
+            TestClient(app),
+        ):
+            validate.assert_called_once()
+            check_db.assert_called_once()
 
-@pytest.mark.parametrize("timeout", ["0", "-1"])
-def test_validate_rejects_non_positive_timeout(load_ai, timeout):
-    ai = load_ai(GOOGLE_API_KEY=FAKE_KEY, GEMINI_TIMEOUT_SECONDS=timeout)
-
-    with pytest.raises(ValueError, match="GEMINI_TIMEOUT_SECONDS must be > 0") as exc:
-        ai.validate()
-    assert FAKE_KEY not in str(exc.value)
-
-
-def test_validate_rejects_budget_lower_than_timeout(load_ai):
-    ai = load_ai(GOOGLE_API_KEY=FAKE_KEY, GEMINI_TIMEOUT_SECONDS="15", AI_RETRY_BUDGET_SECONDS="10")
-
-    with pytest.raises(ValueError, match="AI_RETRY_BUDGET_SECONDS") as exc:
-        ai.validate()
-    assert FAKE_KEY not in str(exc.value)
-
-
-def test_validate_accepts_budget_equal_to_timeout(load_ai):
-    load_ai(GEMINI_TIMEOUT_SECONDS="20", AI_RETRY_BUDGET_SECONDS="20").validate()
-
-
-@pytest.mark.parametrize("size", ["0", "-5"])
-def test_validate_rejects_non_positive_max_document_bytes(load_ai, size):
-    ai = load_ai(GOOGLE_API_KEY=FAKE_KEY, AI_MAX_DOCUMENT_BYTES=size)
-
-    with pytest.raises(ValueError, match="AI_MAX_DOCUMENT_BYTES must be > 0") as exc:
-        ai.validate()
-    assert FAKE_KEY not in str(exc.value)
-
-
-def test_key_not_exposed_in_repr_or_str(load_ai):
-    ai = load_ai(GOOGLE_API_KEY=FAKE_KEY)
-
-    assert FAKE_KEY not in repr(ai)
-    assert FAKE_KEY not in str(ai)
+    def test_invalid_settings_stop_the_startup(self):
+        with (
+            patch("app.main.validate_ai_settings", side_effect=ValueError("bad settings")),
+            patch("app.main.test_connection"),
+            pytest.raises(ValueError, match="bad settings"),
+            TestClient(app),
+        ):
+            pass
