@@ -1,4 +1,5 @@
 import secrets
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.exceptions import RequestValidationError
@@ -10,7 +11,8 @@ from mangum import Mangum
 
 import app.auth.core
 import app.database.events
-from app.config import AI, CORS_ORIGINS, DEBUG, DOCS_PASSWORD, DOCS_USER, ENVIRONMENT, AppConfig
+from app.config import CORS_ORIGINS, DEBUG, DOCS_PASSWORD, DOCS_USER, ENVIRONMENT, AppConfig
+from app.config.validation import validate_ai_settings
 from app.database.core import test_connection
 from app.errors import PegazzoException
 from app.routers import (
@@ -30,11 +32,19 @@ from app.routers import (
     user_router,
 )
 
-AI.validate()
-
 _serve_openapi = ENVIRONMENT == "LOCAL"
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Validate the AI settings and the database connection on startup."""
+    validate_ai_settings()
+    test_connection()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     debug=DEBUG,
     title=AppConfig.NAME,
     description=AppConfig.DESCRIPTION,
@@ -156,12 +166,6 @@ async def unhandled_exception_handler(_request, _exc: Exception):
 def root():
     """Root endpoint."""
     return {"message": "Bienvenido a la API de Pegazzo Drivers"}
-
-
-@app.on_event("startup")
-def on_startup():
-    """Startup event handler."""
-    test_connection()
 
 
 # * ROUTERS * #

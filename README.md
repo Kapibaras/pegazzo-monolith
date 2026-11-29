@@ -176,7 +176,7 @@ Broker down is **non-fatal** — the API keeps running, but the flag shows `unre
 
 ## 🤖 AI provider configuration
 
-Document analysis calls Gemini **synchronously inside the API request** (no Celery). Settings live in the `AI` class of `app/config/variables.py` and are validated when the API starts (`AI.validate()`): the app refuses to boot if the key is missing outside `LOCAL` or the limits are inconsistent.
+Document analysis calls Gemini **synchronously inside the API request** (no Celery). Settings live in the `AI` class of `app/config/variables.py` and are validated by `validate_ai_settings()` (`app/config/validation.py`), which runs in the FastAPI `lifespan`: the API refuses to boot if the key is missing outside `LOCAL` or the limits are inconsistent.
 
 | Variable | Purpose | Default | Secret | Where it is configured |
 |---|---|---|---|---|
@@ -189,7 +189,7 @@ Document analysis calls Gemini **synchronously inside the API request** (no Cele
 > [!IMPORTANT]
 > `GOOGLE_API_KEY` lives **only on the backend API service**. Do not add it to the Celery worker or beat, never log it, and never return it in `/health` or error responses.
 
-Timeout chain that must hold: `GEMINI_TIMEOUT_SECONDS` < `AI_RETRY_BUDGET_SECONDS` < HTTP worker timeout (gunicorn) < proxy timeout (Traefik/Dokploy).
+Timeout chain that must hold: `GEMINI_TIMEOUT_SECONDS` <= `AI_RETRY_BUDGET_SECONDS` < proxy timeout (Traefik/Dokploy, manual check).
 
 ---
 

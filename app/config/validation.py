@@ -1,0 +1,16 @@
+from .variables import AI, ENVIRONMENT
+
+
+def validate_ai_settings() -> None:
+    """Fail fast on a missing key (outside LOCAL) or inconsistent limits. Never includes the key in errors."""
+    if ENVIRONMENT != "LOCAL" and not AI.GOOGLE_API_KEY:
+        raise ValueError("GOOGLE_API_KEY environment variable is required")
+    if AI.GEMINI_TIMEOUT_SECONDS <= 0:
+        raise ValueError(f"GEMINI_TIMEOUT_SECONDS must be > 0 (got {AI.GEMINI_TIMEOUT_SECONDS})")
+    if AI.RETRY_BUDGET_SECONDS < AI.GEMINI_TIMEOUT_SECONDS:
+        raise ValueError(
+            f"AI_RETRY_BUDGET_SECONDS ({AI.RETRY_BUDGET_SECONDS}) must be >= "
+            f"GEMINI_TIMEOUT_SECONDS ({AI.GEMINI_TIMEOUT_SECONDS})",
+        )
+    if AI.MAX_DOCUMENT_BYTES <= 0:
+        raise ValueError(f"AI_MAX_DOCUMENT_BYTES must be > 0 (got {AI.MAX_DOCUMENT_BYTES})")
