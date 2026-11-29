@@ -31,6 +31,16 @@ class UserNotFoundException(PegazzoException):
         super().__init__(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
 
+class UserHasVerifiedDocumentsException(PegazzoException):
+    """Exception raised when deleting a user who verified documents."""
+
+    def __init__(self):
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="User verified documents and cannot be deleted",
+        )
+
+
 class RoleNotFoundException(PegazzoException):
     """Exception raised when a role is not found."""
 
