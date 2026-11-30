@@ -3,8 +3,8 @@ from io import BytesIO
 from typing import Any
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.errors import PyPdfError
 
+from app.config import AI
 from app.config.constants import ExtractionConfig
 from app.documents.extraction.base import ExtractionFile
 from app.documents.extraction.errors import ExtractionError, InputTooLargeError
@@ -48,14 +48,29 @@ def select_pages(total: int, strategy: Any) -> list[int]:
 def _read_pdf(data: bytes) -> PdfReader:
     try:
         reader = PdfReader(BytesIO(data))
-        if reader.is_encrypted and not reader.decrypt(""):
-            msg = "The PDF is password protected"
-            raise ExtractionError(msg)
-        _ = len(reader.pages)
-    except (PyPdfError, ValueError, KeyError, TypeError) as ex:
+        locked = reader.is_encrypted and not reader.decrypt("")
+        if not locked:
+            _ = len(reader.pages)
+    except Exception as ex:
         msg = "The PDF cannot be read"
         raise ExtractionError(msg) from ex
+    if locked:
+        msg = "The PDF is password protected"
+        raise ExtractionError(msg)
     return reader
+
+
+def _split_pdf(reader: PdfReader, keep: list[int]) -> bytes:
+    try:
+        writer = PdfWriter()
+        for index in keep:
+            writer.add_page(reader.pages[index])
+        out = BytesIO()
+        writer.write(out)
+    except Exception as ex:
+        msg = "The PDF cannot be read"
+        raise ExtractionError(msg) from ex
+    return out.getvalue()
 
 
 def prepare_file(file: ExtractionFile, strategy: Any) -> PreparedFile:
@@ -75,16 +90,18 @@ def prepare_file(file: ExtractionFile, strategy: Any) -> PreparedFile:
     if len(keep) == total:
         return PreparedFile(data=file.data, mime_type=PDF_MIME_TYPE, pages=None, pages_sent=total)
 
-    writer = PdfWriter()
-    for index in keep:
-        writer.add_page(reader.pages[index])
-    out = BytesIO()
-    writer.write(out)
-    return PreparedFile(data=out.getvalue(), mime_type=PDF_MIME_TYPE, pages=keep, pages_sent=len(keep))
+    return PreparedFile(data=_split_pdf(reader, keep), mime_type=PDF_MIME_TYPE, pages=keep, pages_sent=len(keep))
 
 
 def prepare_files(files: list[ExtractionFile], doc_type: str) -> list[PreparedFile]:
-    """Apply the page strategy of *doc_type* to every file and check the inline request limit."""
+    """Check each file size, apply the page strategy of *doc_type* and check the inline request limit."""
+    for index, file in enumerate(files):
+        if not file.data:
+            msg = f"File {index} is empty"
+            raise ExtractionError(msg)
+        if len(file.data) > AI.MAX_DOCUMENT_BYTES:
+            msg = f"File {index} has {len(file.data)} bytes, over the limit of {AI.MAX_DOCUMENT_BYTES}"
+            raise InputTooLargeError(msg)
     strategy = page_strategy(doc_type)
     prepared = [prepare_file(file, strategy) for file in files]
     total_bytes = sum(len(p.data) for p in prepared)
