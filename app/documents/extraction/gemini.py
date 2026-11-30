@@ -7,6 +7,7 @@ from functools import cache
 from typing import Any
 
 import httpx
+import pydantic
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
@@ -21,6 +22,12 @@ from app.enum.document import ExpirySource
 from app.utils.logging_config import logger
 
 RETRYABLE_STATUS = frozenset({408, 429})
+INVALID_RESPONSE_ERRORS = (
+    json.JSONDecodeError,
+    genai_errors.UnknownApiResponseError,
+    pydantic.ValidationError,
+    httpx.DecodingError,
+)
 COMMON_KEYS = ("detected_type", "issuing_state", "expiry_source", "fields", "unreadable_fields")
 
 
@@ -167,6 +174,12 @@ class GeminiExtractor:
         except httpx.TransportError as ex:
             msg = "Provider connection error"
             raise ProviderUnavailableError(msg) from ex
+        except INVALID_RESPONSE_ERRORS as ex:
+            msg = "Invalid response from provider"
+            raise ProviderUnavailableError(msg) from ex
+        except ValueError as ex:
+            msg = "Provider request could not be built"
+            raise ExtractionError(msg) from ex
 
     @staticmethod
     def _response_text(response: Any) -> str:

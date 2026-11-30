@@ -5,6 +5,7 @@ from datetime import date
 from unittest.mock import patch
 
 import httpx
+import pydantic
 import pytest
 from google.genai import errors as genai_errors
 from google.genai import types
@@ -288,6 +289,34 @@ class TestErrorMapping:
 
         assert exc_info.value.status_code == code
         assert not isinstance(exc_info.value, ProviderUnavailableError)
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            json.JSONDecodeError("Expecting value", "<html>", 0),
+            genai_errors.UnknownApiResponseError("Failed to parse response as JSON"),
+            pydantic.ValidationError.from_exception_data("GenerateContentResponse", []),
+            httpx.DecodingError("bad body"),
+        ],
+    )
+    def test_invalid_provider_response_is_retryable(self, extractor, genai_client, jpeg, caplog, error):
+        genai_client.aio.models.generate_content.side_effect = error
+        caplog.set_level(logging.INFO)
+
+        with pytest.raises(ProviderUnavailableError, match="Invalid response from provider"):
+            _extract(extractor, [ExtractionFile(jpeg, "image/jpeg")])
+
+        assert '"outcome": "provider_unavailable"' in caplog.text
+
+    def test_request_the_sdk_cannot_build_is_not_retryable(self, extractor, genai_client, jpeg, caplog):
+        genai_client.aio.models.generate_content.side_effect = ValueError("Invalid http_options")
+        caplog.set_level(logging.INFO)
+
+        with pytest.raises(ExtractionError, match="could not be built") as exc_info:
+            _extract(extractor, [ExtractionFile(jpeg, "image/jpeg")])
+
+        assert not isinstance(exc_info.value, ProviderUnavailableError)
+        assert '"outcome": "extraction_error"' in caplog.text
 
 
 class TestCallLog:
