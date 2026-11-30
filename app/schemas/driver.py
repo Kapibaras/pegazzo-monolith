@@ -28,7 +28,7 @@ class DriverListQuerySchema(BaseModel):
         default=None,
         min_length=1,
         max_length=100,
-        description="Fuzzy search over name, surnames and id. Precedence: exact id > surnames > name.",
+        description="Fuzzy search over name, surnames and id. Precedence: exact id > id prefix > id fragment > surnames > name.",
     )
     archived: bool = Field(default=False, description="If true, return only archived drivers; otherwise active only")
     sort_by: DriverSortBy = Field(default=DriverSortBy.CREATED_AT, description="Field to sort by")

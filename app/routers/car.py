@@ -29,9 +29,10 @@ def list_cars(
     """List cars with optional filters, fuzzy search, sorting and pagination.
 
     - **search**: fuzzy match over make, model and id. A 4-digit token is treated as a year filter.
-      Precedence: exact id > model > make. Plate is not searched.
+      Precedence: exact id > id prefix > id fragment > model > make. Plate is not searched.
     - **year**: exact year filter (e.g. 2022). Overrides any year token found in search.
     - **archived**: set to true to retrieve archived cars; defaults to false (active cars only).
+    - **associate_id**: only cars linked to this associate; an unknown id returns an empty page.
     - **sort_by**: make, plate, status, year or created_at.
     - **sort_order**: asc or desc.
     """

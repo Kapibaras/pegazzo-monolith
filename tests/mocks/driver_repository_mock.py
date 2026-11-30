@@ -127,9 +127,14 @@ class DriverRepositoryMock:
         if not text:
             return result
 
-        id_matches = [d for d in result if d.id.lower() == text]
-        if id_matches:
-            return id_matches
+        for id_match in (
+            lambda driver_id: driver_id == text,
+            lambda driver_id: driver_id.startswith(text),
+            lambda driver_id: text in driver_id,
+        ):
+            id_matches = [d for d in result if id_match(d.id.lower())]
+            if id_matches:
+                return id_matches
 
         surname_matches = [d for d in result if text in d.surnames.lower()]
         if surname_matches:

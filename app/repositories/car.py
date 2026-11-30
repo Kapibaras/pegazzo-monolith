@@ -1,7 +1,7 @@
 import re
 from datetime import UTC, datetime
 
-from sqlalchemy import Integer, case, func
+from sqlalchemy import Integer, case, func, or_, select
 
 from app.enum.balance import SortOrder
 from app.enum.crm import CarSortBy, CarStatus
@@ -16,6 +16,7 @@ from app.models.incidence import Incidence, incidence_document_table
 from app.utils.logging_config import logger
 
 from .abstract import DBRepository
+from .search import id_match_conditions, set_word_similarity_threshold, word_match
 
 _CAR_SORT_COLUMNS = {
     CarSortBy.MAKE: Car.make,
@@ -25,7 +26,6 @@ _CAR_SORT_COLUMNS = {
     CarSortBy.CREATED_AT: Car.created_at,
 }
 
-_SIMILARITY_THRESHOLD = 0.3
 _YEAR_RE = re.compile(r"\b(\d{4})\b")
 
 
@@ -148,12 +148,15 @@ class CarRepository(DBRepository):
             self.db.query(car_document_table.c.car_id).filter(car_document_table.c.document_id == document_id).first()
         ) is not None
 
-    def _base_query(self, status: CarStatus | None, archived: bool):
-        """Build a base query with archive and status filters applied (soft-deleted cars are always hidden)."""
+    def _base_query(self, status: CarStatus | None, archived: bool, associate_id: int | None):
+        """Build a base query with archive, status and associate filters applied (soft-deleted cars are always hidden)."""
         query = self.db.query(Car).filter(Car.deleted_at.is_(None))
         query = query.filter(Car.archived_at.isnot(None)) if archived else query.filter(Car.archived_at.is_(None))
         if status:
             query = query.filter(Car.status == status)
+        if associate_id is not None:
+            associate_cars = select(associate_car.c.car_id).where(associate_car.c.associate_id == associate_id)
+            query = query.filter(Car.id.in_(associate_cars))
         return query
 
     def _apply_search(self, query, search: str | None, year: str | None):
@@ -161,8 +164,10 @@ class CarRepository(DBRepository):
 
         Precedence (highest to lowest), resolved via CASE in a single pass:
           1. Exact id match (case-insensitive)
-          2. Model fuzzy match  (word_similarity >= threshold)
-          3. Make fuzzy match   (word_similarity >= threshold)
+          2. Id prefix match
+          3. Id fragment match
+          4. Model fuzzy match (word similarity >= threshold)
+          5. Make fuzzy match (word similarity >= threshold)
 
         A 4-digit token inside *search* is extracted as a year filter
         unless *year* is already supplied explicitly.
@@ -182,24 +187,35 @@ class CarRepository(DBRepository):
         if not text:
             return query
 
-        id_cond = func.lower(Car.id) == text.lower()
-        model_sim = func.word_similarity(text, Car.model)
-        make_sim = func.word_similarity(text, Car.make)
+        set_word_similarity_threshold(self.db)
+        id_exact, id_prefix, id_fragment = id_match_conditions(Car.id, text)
+        model_match = word_match(Car.model, text)
+        make_match = word_match(Car.make, text)
 
         priority = case(
-            (id_cond, 3),
-            (model_sim >= _SIMILARITY_THRESHOLD, 2),
-            (make_sim >= _SIMILARITY_THRESHOLD, 1),
+            (id_exact, 5),
+            (id_prefix, 4),
+            (id_fragment, 3),
+            (model_match, 2),
+            (make_match, 1),
             else_=0,
         )
 
+        query = query.filter(or_(id_fragment, model_match, make_match))
         max_priority = query.with_entities(func.max(priority)).scalar_subquery()
 
-        return query.filter(priority == max_priority)
+        return query.filter(priority > 0, priority == max_priority)
 
-    def count_cars(self, status: CarStatus | None, search: str | None, year: str | None, archived: bool) -> int:
+    def count_cars(
+        self,
+        status: CarStatus | None,
+        search: str | None,
+        year: str | None,
+        archived: bool,
+        associate_id: int | None = None,
+    ) -> int:
         """Return the total count of cars matching the given filters."""
-        return self._apply_search(self._base_query(status, archived), search, year).count()
+        return self._apply_search(self._base_query(status, archived, associate_id), search, year).count()
 
     def list_cars(
         self,
@@ -211,12 +227,13 @@ class CarRepository(DBRepository):
         sort_order: SortOrder,
         limit: int,
         offset: int,
+        associate_id: int | None = None,
     ) -> list[Car]:
         """Return a paginated, sorted list of cars matching the given filters."""
         column = _CAR_SORT_COLUMNS.get(sort_by, Car.created_at)
         order = column.desc() if sort_order == SortOrder.DESC else column.asc()
         return (
-            self._apply_search(self._base_query(status, archived), search, year)
+            self._apply_search(self._base_query(status, archived, associate_id), search, year)
             .order_by(order)
             .offset(offset)
             .limit(limit)

@@ -1,4 +1,4 @@
-from sqlalchemy import JSON, Column, ForeignKey, Integer, String, Table
+from sqlalchemy import JSON, Column, ForeignKey, Index, Integer, String, Table
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -53,6 +53,11 @@ class Driver(Base):
     """Driver model class."""
 
     __tablename__ = "driver"
+    __table_args__ = (
+        Index("ix_driver_id_trgm", "id", postgresql_using="gin", postgresql_ops={"id": "gin_trgm_ops"}),
+        Index("ix_driver_name_trgm", "name", postgresql_using="gin", postgresql_ops={"name": "gin_trgm_ops"}),
+        Index("ix_driver_surnames_trgm", "surnames", postgresql_using="gin", postgresql_ops={"surnames": "gin_trgm_ops"}),
+    )
     id = Column(String(15), primary_key=True, nullable=False)
     status = Column(String(20), nullable=False)
     name = Column(String(50), nullable=False)

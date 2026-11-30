@@ -87,7 +87,14 @@ class CarRepositoryMock:
         self.cars.append(car)
         return car
 
-    def filter_cars(self, status: CarStatus | None, search: str | None, year: str | None, archived: bool) -> list[Car]:
+    def filter_cars(
+        self,
+        status: CarStatus | None,
+        search: str | None,
+        year: str | None,
+        archived: bool,
+        associate_id: int | None = None,
+    ) -> list[Car]:
         """Return cars matching the given filters with fuzzy-search precedence."""
         result = [
             c
@@ -96,6 +103,7 @@ class CarRepositoryMock:
             and not (archived and c.archived_at is None)
             and not (not archived and c.archived_at is not None)
             and (not status or c.status == status)
+            and (associate_id is None or any(a.id == associate_id for a in (c.associate or [])))
         ]
 
         effective_year = year
@@ -116,9 +124,14 @@ class CarRepositoryMock:
         t = text.lower()
         tokens = t.split()
 
-        id_matches = [c for c in result if c.id.lower() == t]
-        if id_matches:
-            return id_matches
+        for id_match in (
+            lambda car_id: car_id == t,
+            lambda car_id: car_id.startswith(t),
+            lambda car_id: t in car_id,
+        ):
+            id_matches = [c for c in result if id_match(c.id.lower())]
+            if id_matches:
+                return id_matches
 
         model_matches = [c for c in result if any(tok in c.model.lower() for tok in tokens)]
         if model_matches:
@@ -126,9 +139,16 @@ class CarRepositoryMock:
 
         return [c for c in result if any(tok in c.make.lower() for tok in tokens)]
 
-    def count_cars(self, status: CarStatus | None, search: str | None, year: str | None, archived: bool) -> int:
+    def count_cars(
+        self,
+        status: CarStatus | None,
+        search: str | None,
+        year: str | None,
+        archived: bool,
+        associate_id: int | None = None,
+    ) -> int:
         """Return the total count of cars matching the given filters."""
-        return len(self.filter_cars(status, search, year, archived))
+        return len(self.filter_cars(status, search, year, archived, associate_id))
 
     def get_car_documents(self, car_id: str) -> list[Document]:
         """Return documents linked to the car."""
@@ -165,9 +185,10 @@ class CarRepositoryMock:
         sort_order: SortOrder,
         limit: int,
         offset: int,
+        associate_id: int | None = None,
     ) -> list[Car]:
         """Return a paginated, sorted list of cars matching the given filters."""
-        cars = self.filter_cars(status, search, year, archived)
+        cars = self.filter_cars(status, search, year, archived, associate_id)
         reverse = sort_order == SortOrder.DESC
 
         def _sort_key(c):
