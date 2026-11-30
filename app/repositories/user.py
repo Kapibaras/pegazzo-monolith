@@ -1,4 +1,5 @@
 from app.errors.database import DBOperationError
+from app.models.document import Document
 from app.models.users import Role, User
 from app.utils.logging_config import logger
 
@@ -62,6 +63,10 @@ class UserRepository(DBRepository):
             raise DBOperationError("Error updating user in the database") from ex
 
         return self.get_by_username(user.username)
+
+    def has_verified_documents(self, username: str) -> bool:
+        """Return whether the user verified at least one document."""
+        return self.db.query(Document.id).filter(Document.verified_by == username).first() is not None
 
     def delete_user(self, user: User):
         """Delete an existing user from the database.

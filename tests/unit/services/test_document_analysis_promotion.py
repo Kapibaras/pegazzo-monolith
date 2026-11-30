@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
+from botocore.exceptions import ClientError
 from sqlalchemy import select
 
 from app.auth import AuthUser
@@ -12,6 +13,7 @@ from app.errors.database import DBOperationError
 from app.errors.document_analysis import (
     AnalysisConsumedException,
     AnalysisDuplicatedException,
+    AnalysisFileChangedException,
     AnalysisFileMissingException,
     AnalysisNotAnalyzedException,
     AnalysisNotFoundException,
@@ -39,6 +41,7 @@ DRIVER_ID = "CD-ABC-0001"
 CAR_TYPES = {"circulation_card", "invoice", "plates"}
 DRIVER_TYPES = {"ine", "driver_license", "proof_of_address"}
 R2 = "app.services.document_analysis.r2"
+ETAG = '"etag-analyzed"'
 
 pytestmark = pytest.mark.usefixtures("storage")
 
@@ -47,7 +50,7 @@ pytestmark = pytest.mark.usefixtures("storage")
 def storage():
     """Mock R2: every temporary file exists, copies succeed."""
     with (
-        patch(f"{R2}.head_document", return_value=StoredObject(size=10, content_type="image/jpeg")) as head,
+        patch(f"{R2}.head_document", return_value=StoredObject(size=10, content_type="image/jpeg", etag=ETAG)) as head,
         patch(f"{R2}.copy_document") as copy,
         patch(f"{R2}.delete_documents_best_effort") as delete,
     ):
@@ -59,12 +62,16 @@ def service(analysis_db):
     return DocumentAnalysisService(DocumentAnalysisRepository(analysis_db), DocumentRepository(analysis_db))
 
 
-def _analysis(db, declared_type="circulation_card", status="analyzed", files=1, created_by="owner1", **kwargs):
+def _analysis(db, declared_type="circulation_card", status="analyzed", files=1, created_by="owner1", etag=ETAG, **kwargs):
     analysis_id = uuid.uuid4()
     analysis = DocumentAnalysis(
         id=analysis_id,
         declared_type=declared_type,
-        files=[{"key": f"tmp/analysis/{analysis_id}/{i}.jpg", "content_type": "image/jpeg", "size": 10} for i in range(files)],
+        files=[
+            {"key": f"tmp/analysis/{analysis_id}/{i}.jpg", "content_type": "image/jpeg", "size": 10}
+            | ({"etag": etag} if etag else {})
+            for i in range(files)
+        ],
         status=status,
         created_by=created_by,
         created_at=datetime.now(UTC),
@@ -139,7 +146,7 @@ class TestAnalyzedPromotion:
         assert result.documents == [doc]
         assert result.temp_keys == [analysis.files[0]["key"]]
         assert result.final_keys == [doc.url]
-        storage["copy"].assert_called_once_with(analysis.files[0]["key"], doc.url)
+        storage["copy"].assert_called_once_with(analysis.files[0]["key"], doc.url, if_match=ETAG)
         storage["delete"].assert_not_called()
 
     def test_expiry_falls_back_to_prefill(self, analysis_db, service):
@@ -218,6 +225,13 @@ class TestEvidenceOnlyPromotion:
         assert doc.verified_at is None
         assert doc.extracted_fields is None
 
+    def test_plates_without_etag(self, analysis_db, service, storage):
+        analysis = _analysis(analysis_db, declared_type="plates", status="uploaded", etag=None)
+
+        _promote(service, ids=[analysis.id])
+
+        assert storage["copy"].call_args.kwargs == {"if_match": None}
+
     def test_plates_not_uploaded_is_rejected(self, analysis_db, service):
         analysis = _analysis(analysis_db, declared_type="plates", status="failed")
 
@@ -275,7 +289,7 @@ class TestPromotionRejections:
 
     def test_missing_temp_file(self, analysis_db, service, storage):
         analysis = _analysis(analysis_db, declared_type="ine", files=2)
-        storage["head"].side_effect = [StoredObject(size=10, content_type="image/jpeg"), None]
+        storage["head"].side_effect = [StoredObject(size=10, content_type="image/jpeg", etag=ETAG), None]
 
         with pytest.raises(AnalysisFileMissingException) as exc:
             _promote(service, entity_type=DocumentEntityType.DRIVER, entity_id=DRIVER_ID, ids=[analysis.id])
@@ -283,6 +297,25 @@ class TestPromotionRejections:
         assert exc.value.code == "analysis_file_missing"
         storage["copy"].assert_not_called()
         assert _documents(analysis_db) == []
+
+    def test_file_changed_after_analysis(self, analysis_db, service, storage):
+        analysis = _analysis(analysis_db)
+        storage["head"].return_value = StoredObject(size=10, content_type="image/jpeg", etag='"re-uploaded"')
+
+        with pytest.raises(AnalysisFileChangedException) as exc:
+            _promote(service, ids=[analysis.id])
+
+        assert exc.value.status_code == 409
+        assert exc.value.code == "analysis_file_changed"
+        storage["copy"].assert_not_called()
+
+    def test_analyzed_file_without_etag(self, analysis_db, service, storage):
+        analysis = _analysis(analysis_db, etag=None)
+
+        with pytest.raises(AnalysisFileChangedException):
+            _promote(service, ids=[analysis.id])
+
+        storage["copy"].assert_not_called()
 
     def test_duplicated_analysis(self, analysis_db, service):
         analysis = _analysis(analysis_db)
@@ -319,6 +352,14 @@ class TestManualEntry:
         assert doc.verified_at is not None
         assert doc.expiry_date == expiry
         assert analysis.status == "consumed"
+
+    def test_owner_without_etag(self, analysis_db, service, storage):
+        analysis = _analysis(analysis_db, status="failed", reason="provider_unavailable", etag=None)
+
+        result = _promote(service, manual=[analysis.id])
+
+        assert result.documents[0].status == "not_analyzed"
+        assert storage["copy"].call_args.kwargs == {"if_match": None}
 
     def test_owner_after_rejection(self, analysis_db, service):
         analysis = _analysis(analysis_db, status="rejected", reason="unreadable", prefill={"expiry_date": "2030-01-01"})
@@ -385,6 +426,28 @@ class TestPromotionRollback:
         assert _documents(analysis_db) == []
         assert analysis_db.get(DocumentAnalysis, analysis.id).status == "analyzed"
 
+    def test_file_changed_during_copy(self, analysis_db, service, storage):
+        analysis = _analysis(analysis_db, declared_type="ine", files=2)
+        storage["copy"].side_effect = [None, ClientError({"Error": {"Code": "PreconditionFailed"}}, "CopyObject")]
+
+        with pytest.raises(AnalysisFileChangedException):
+            _promote(service, entity_type=DocumentEntityType.DRIVER, entity_id=DRIVER_ID, ids=[analysis.id])
+
+        copied = storage["copy"].call_args_list[0].args[1]
+        storage["delete"].assert_called_once_with([copied])
+        analysis_db.rollback()
+        assert _documents(analysis_db) == []
+
+    def test_other_storage_error_during_copy(self, analysis_db, service, storage):
+        analysis = _analysis(analysis_db)
+        storage["copy"].side_effect = ClientError({"Error": {"Code": "AccessDenied"}}, "CopyObject")
+
+        with pytest.raises(ClientError):
+            _promote(service, ids=[analysis.id])
+
+        analysis_db.rollback()
+        assert _documents(analysis_db) == []
+
     def test_db_failure_after_copy_leaves_no_rows(self, analysis_db, service, storage):
         analysis = _analysis(analysis_db)
 
@@ -404,7 +467,6 @@ class TestPromotionRollback:
         analysis = _analysis(analysis_db)
 
         result = _promote(service, ids=[analysis.id])
-        # The section endpoint fails before committing (e.g. saving the car): it rolls back and cleans up.
         analysis_db.rollback()
         rollback_promotion(result)
 

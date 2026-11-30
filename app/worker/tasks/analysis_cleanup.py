@@ -1,10 +1,3 @@
-"""Hourly cleanup of temporary document analyses that were never consumed (PGZ-179).
-
-Deletes ``document_analysis`` rows not consumed after ``DocumentConfig.ANALYSIS_RETENTION_HOURS`` (24 h) and then
-their temporary files, best effort. The R2 lifecycle rule on ``private/tmp/`` (1 day) is the safety net for files
-this task could not delete. Logs counts only.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -28,8 +21,12 @@ def cleanup_expired_analyses(self: BaseTask) -> dict:
     expired = repository.list_expired(cutoff)
     keys = [file["key"] for analysis in expired for file in analysis.files or []]
     deleted = repository.delete_many([analysis.id for analysis in expired])
-    # Rows first: if the DB delete fails nothing is lost and the next run retries. Files after the commit, best effort.
-    r2.delete_documents_best_effort(keys)
+    files_deleted = r2.delete_documents_best_effort(keys)
 
-    logger.info("Analysis cleanup: %d expired analyses deleted, %d temporary files removed", deleted, len(keys))
-    return {"deleted": deleted, "files": len(keys)}
+    logger.info(
+        "Analysis cleanup: %d expired analyses deleted, %d of %d temporary files removed",
+        deleted,
+        files_deleted,
+        len(keys),
+    )
+    return {"deleted": deleted, "files": files_deleted}

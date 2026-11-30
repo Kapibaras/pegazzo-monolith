@@ -2,6 +2,7 @@ from app.enum.auth import Role
 from app.errors.user import (
     ForbiddenRoleException,
     RoleNotFoundException,
+    UserHasVerifiedDocumentsException,
     UsernameAlreadyExistsException,
     UserNotFoundException,
 )
@@ -61,6 +62,8 @@ class UserService:
         user = self.repository.get_by_username(username)
         if not user:
             raise UserNotFoundException
+        if self.repository.has_verified_documents(username):
+            raise UserHasVerifiedDocumentsException
         self.repository.delete_user(user)
 
     def update_user_name(self, username: str, data: UserUpdateNameSchema) -> UserSchema:

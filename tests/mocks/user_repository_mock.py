@@ -63,6 +63,10 @@ class UserRepositoryMock:
         existing_user.updated_at = datetime.now(UTC)
         return existing_user
 
+    def has_verified_documents(self, _username: str) -> bool:
+        """Simulate a user without verified documents."""
+        return False
+
     def delete_user(self, user: User):
         """Simulate deleting a user."""
         if user not in self.users:

@@ -4,6 +4,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from app.storage.r2 import (
+    DownloadedDocument,
     StoredObject,
     copy_document,
     delete_document,
@@ -11,6 +12,7 @@ from app.storage.r2 import (
     download_document,
     generate_document_upload_url,
     head_document,
+    is_precondition_failed,
 )
 
 
@@ -46,10 +48,10 @@ class TestUploadUrlContentLength:
 class TestHeadDocument:
     """head_document returns metadata or None."""
 
-    def test_returns_size_and_content_type(self, r2_client):
-        r2_client.head_object.return_value = {"ContentLength": 123, "ContentType": "image/png"}
+    def test_returns_size_content_type_and_etag(self, r2_client):
+        r2_client.head_object.return_value = {"ContentLength": 123, "ContentType": "image/png", "ETag": '"abc"'}
 
-        assert head_document("tmp/analysis/a/0.png") == StoredObject(size=123, content_type="image/png")
+        assert head_document("tmp/analysis/a/0.png") == StoredObject(size=123, content_type="image/png", etag='"abc"')
         assert r2_client.head_object.call_args[1]["Key"] == "private/tmp/analysis/a/0.png"
 
     @pytest.mark.parametrize("code", ["404", "NoSuchKey", "NotFound"])
@@ -73,7 +75,9 @@ class TestDocumentObjects:
         body.read.return_value = b"data"
         r2_client.get_object.return_value = {"Body": body}
 
-        assert download_document("tmp/analysis/a/0.pdf") == b"data"
+        r2_client.get_object.return_value = {"Body": body, "ETag": '"abc"'}
+
+        assert download_document("tmp/analysis/a/0.pdf") == DownloadedDocument(data=b"data", etag='"abc"')
         assert r2_client.get_object.call_args[1]["Key"] == "private/tmp/analysis/a/0.pdf"
 
     def test_copy_document_adds_private_prefix(self, r2_client):
@@ -84,6 +88,27 @@ class TestDocumentObjects:
         assert kwargs["CopySource"]["Key"] == "private/tmp/analysis/a/0.pdf"
         assert kwargs["CopySource"]["Bucket"] == kwargs["Bucket"]
 
+    def test_copy_document_only_if_the_etag_matches(self, r2_client):
+        copy_document("tmp/analysis/a/0.pdf", "car/X/uuid.pdf", if_match='"abc"')
+
+        assert r2_client.copy_object.call_args[1]["CopySourceIfMatch"] == '"abc"'
+
+    def test_copy_document_without_etag(self, r2_client):
+        copy_document("tmp/analysis/a/0.pdf", "car/X/uuid.pdf")
+
+        assert "CopySourceIfMatch" not in r2_client.copy_object.call_args[1]
+
+    @pytest.mark.parametrize(
+        ("response", "expected"),
+        [
+            ({"Error": {"Code": "PreconditionFailed"}}, True),
+            ({"Error": {"Code": "Other"}, "ResponseMetadata": {"HTTPStatusCode": 412}}, True),
+            ({"Error": {"Code": "AccessDenied"}, "ResponseMetadata": {"HTTPStatusCode": 403}}, False),
+        ],
+    )
+    def test_is_precondition_failed(self, response, expected):
+        assert is_precondition_failed(ClientError(response, "CopyObject")) is expected
+
     def test_delete_document(self, r2_client):
         delete_document("tmp/analysis/a/0.pdf")
 
@@ -92,6 +117,5 @@ class TestDocumentObjects:
     def test_delete_documents_best_effort_continues_on_error(self, r2_client):
         r2_client.delete_object.side_effect = [RuntimeError("boom"), None]
 
-        delete_documents_best_effort(["a", "b"])
-
+        assert delete_documents_best_effort(["a", "b"]) == 1
         assert r2_client.delete_object.call_count == 2

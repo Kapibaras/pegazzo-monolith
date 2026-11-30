@@ -25,6 +25,15 @@ class StoredObject:
 
     size: int
     content_type: str | None
+    etag: str | None = None
+
+
+@dataclass(frozen=True)
+class DownloadedDocument:
+    """Content of a private document and the ETag of the version that was read."""
+
+    data: bytes
+    etag: str | None
 
 
 _NOT_FOUND_CODES = frozenset({"404", "NoSuchKey", "NotFound"})
@@ -52,7 +61,7 @@ def generate_document_upload_url(
 
 
 def head_document(key: str) -> StoredObject | None:
-    """Return the size and content type of a private document, or ``None`` when it does not exist."""
+    """Return the size, content type and ETag of a private document, or ``None`` when it does not exist."""
     client = _get_client()
     try:
         response = client.head_object(Bucket=R2.DOCUMENTS_BUCKET, Key=f"private/{key}")
@@ -60,24 +69,37 @@ def head_document(key: str) -> StoredObject | None:
         if ex.response.get("Error", {}).get("Code") in _NOT_FOUND_CODES:
             return None
         raise
-    return StoredObject(size=response["ContentLength"], content_type=response.get("ContentType"))
+    return StoredObject(
+        size=response["ContentLength"],
+        content_type=response.get("ContentType"),
+        etag=response.get("ETag"),
+    )
 
 
-def download_document(key: str) -> bytes:
-    """Return the content of a private document."""
+def download_document(key: str) -> DownloadedDocument:
+    """Return the content and the ETag of a private document."""
     client = _get_client()
     response = client.get_object(Bucket=R2.DOCUMENTS_BUCKET, Key=f"private/{key}")
-    return response["Body"].read()
+    return DownloadedDocument(data=response["Body"].read(), etag=response.get("ETag"))
 
 
-def copy_document(src: str, dst: str) -> None:
-    """Copy a private document to another key of the documents bucket (server side, nothing goes through the API)."""
+def copy_document(src: str, dst: str, if_match: str | None = None) -> None:
+    """Copy a private document to another key of the documents bucket, only if its ETag is *if_match* when given."""
     client = _get_client()
+    extra = {"CopySourceIfMatch": if_match} if if_match else {}
     client.copy_object(
         Bucket=R2.DOCUMENTS_BUCKET,
         Key=f"private/{dst}",
         CopySource={"Bucket": R2.DOCUMENTS_BUCKET, "Key": f"private/{src}"},
+        **extra,
     )
+
+
+def is_precondition_failed(ex: ClientError) -> bool:
+    """Return whether *ex* is a failed conditional request (``412 PreconditionFailed``)."""
+    error = ex.response.get("Error", {})
+    status = ex.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    return error.get("Code") in {"PreconditionFailed", "412"} or status == 412
 
 
 def delete_document(key: str) -> None:
@@ -86,13 +108,17 @@ def delete_document(key: str) -> None:
     client.delete_object(Bucket=R2.DOCUMENTS_BUCKET, Key=f"private/{key}")
 
 
-def delete_documents_best_effort(keys: list[str]) -> None:
-    """Permanently delete each document, logging failures instead of raising."""
+def delete_documents_best_effort(keys: list[str]) -> int:
+    """Permanently delete each document, logging failures instead of raising; return how many were deleted."""
+    deleted = 0
     for key in keys:
         try:
             delete_document(key)
-        except Exception as ex:  # noqa: BLE001 - cleanup must never fail the caller; the R2 lifecycle rule is the safety net
+        except Exception as ex:
             logger.error("Storage delete failed for '%s': %s", key, ex, exc_info=True)
+        else:
+            deleted += 1
+    return deleted
 
 
 def generate_document_read_url(key: str, expires_in: int = 3600) -> str:
@@ -160,7 +186,7 @@ def soft_delete_documents_best_effort(keys: list[str]) -> None:
     for key in keys:
         try:
             soft_delete_document(key)
-        except Exception as ex:  # noqa: BLE001 - storage cleanup runs after the commit and must not fail the request
+        except Exception as ex:
             logger.error("Storage cleanup failed for '%s': %s", key, ex, exc_info=True)
 
 

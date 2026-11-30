@@ -1,8 +1,3 @@
-"""Errors of the temporary document analysis flow (PGZ-179).
-
-Every error carries a stable ``code`` the frontend can rely on; ``detail`` is human readable and may change.
-"""
-
 from fastapi import status
 
 from app.errors import PegazzoException
@@ -93,6 +88,17 @@ class AnalysisFileMissingException(PegazzoException):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"File {index} of analysis '{analysis_id}' was not uploaded or has expired",
             code="analysis_file_missing",
+        )
+
+
+class AnalysisFileChangedException(PegazzoException):
+    """Raised when a temporary file is not the version that was analyzed."""
+
+    def __init__(self, analysis_id: object, index: int):
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"File {index} of analysis '{analysis_id}' changed after it was analyzed",
+            code="analysis_file_changed",
         )
 
 

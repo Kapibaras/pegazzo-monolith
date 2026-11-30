@@ -36,6 +36,7 @@ class DocumentAnalysisRepository(DBRepository):
             .filter(DocumentAnalysis.id.in_(analysis_ids))
             .order_by(DocumentAnalysis.id)
             .with_for_update()
+            .populate_existing()
             .all()
         )
         return {row.id: row for row in rows}

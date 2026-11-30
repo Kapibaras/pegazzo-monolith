@@ -3,7 +3,12 @@ from unittest.mock import Mock
 import pytest
 
 from app.enum.auth import Role
-from app.errors.user import RoleNotFoundException, UsernameAlreadyExistsException, UserNotFoundException
+from app.errors.user import (
+    RoleNotFoundException,
+    UserHasVerifiedDocumentsException,
+    UsernameAlreadyExistsException,
+    UserNotFoundException,
+)
 from app.models.users import User
 from app.repositories.user import UserRepository
 from app.schemas.user import UserCreateSchema, UserUpdateNameSchema, UserUpdatePasswordSchema, UserUpdateRoleSchema
@@ -111,6 +116,7 @@ class TestUserService:
         # Arrange
         user_mock = User(username="todelete")
         self.mock_repo.get_by_username.return_value = user_mock
+        self.mock_repo.has_verified_documents.return_value = False
 
         # Act
         self.service.delete_user("todelete")
@@ -118,6 +124,15 @@ class TestUserService:
         # Assert
         self.mock_repo.get_by_username.assert_called_once_with("todelete")
         self.mock_repo.delete_user.assert_called_once_with(user_mock)
+
+    def test_delete_user_who_verified_documents(self):
+        self.mock_repo.get_by_username.return_value = User(username="verifier")
+        self.mock_repo.has_verified_documents.return_value = True
+
+        with pytest.raises(UserHasVerifiedDocumentsException):
+            self.service.delete_user("verifier")
+
+        self.mock_repo.delete_user.assert_not_called()
 
     def test_delete_user_not_found(self):
         """Test error when deleting non-existent user."""

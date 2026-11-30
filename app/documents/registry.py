@@ -18,9 +18,6 @@ _REGISTRY: dict[str, dict[str, Any]] = {}
 
 DEFAULT_MAX_FILES = 1
 
-# Types that can be uploaded through a registration flow (analyzable or evidence-only). A candidate only counts when
-# it exists in the registry, so types added later (e.g. ``invoice_letter`` and ``tax_status_certificate`` in PGZ-164)
-# are picked up as soon as their JSON lands. ``contract`` and ``promissory_note`` are signed later, never uploaded here.
 _REGISTRATION_CANDIDATES = (
     "circulation_card",
     "invoice",
