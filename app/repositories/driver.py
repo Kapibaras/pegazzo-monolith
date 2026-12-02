@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import case, func, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -27,8 +27,7 @@ from app.utils.logging_config import logger
 
 from .abstract import DBRepository
 from .owned_documents import delete_address_proofs
-
-_SIMILARITY_THRESHOLD = 0.3
+from .search import ranked_search, set_word_similarity_threshold, word_match
 
 _DRIVER_SORT_COLUMNS = {
     DriverSortBy.NAME: Driver.name,
@@ -167,8 +166,11 @@ class DriverRepository(DBRepository):
 
         Precedence (highest to lowest):
           1. Exact id match (case-insensitive)
-          2. Surnames fuzzy match (word_similarity >= threshold)
-          3. Name fuzzy match (word_similarity >= threshold)
+          2. Surnames fuzzy match (word similarity >= threshold)
+          3. Name fuzzy match (word similarity >= threshold)
+          4. Id prefix match
+          5. Id fragment match
+        When the text looks like a folio (hyphen, parenthesis or digit) id prefix and fragment rank before surnames.
         """
         if not search:
             return query
@@ -177,17 +179,14 @@ class DriverRepository(DBRepository):
         if not text:
             return query
 
-        id_cond = func.lower(Driver.id) == text.lower()
-        surnames_sim = func.word_similarity(text, Driver.surnames)
-        name_sim = func.word_similarity(text, Driver.name)
-
-        priority = case(
-            (id_cond, 3),
-            (surnames_sim >= _SIMILARITY_THRESHOLD, 2),
-            (name_sim >= _SIMILARITY_THRESHOLD, 1),
-            else_=0,
+        set_word_similarity_threshold(self.db)
+        match, priority = ranked_search(
+            Driver.id,
+            text,
+            [word_match(Driver.surnames, text), word_match(Driver.name, text)],
         )
 
+        query = query.filter(match)
         max_priority = query.with_entities(func.max(priority)).scalar_subquery()
 
         return query.filter(priority > 0, priority == max_priority)

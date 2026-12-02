@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import pytest
+
 
 def _future_date(days: int = 365) -> str:
     return (datetime.now(UTC) + timedelta(days=days)).isoformat()
@@ -224,6 +226,60 @@ class TestCarRouter:
         response = authorized_client.get("/pegazzo/management/cars?search=NOMATCH")
         assert response.status_code == 200
         assert response.json()["cars"] == []
+
+    def _create_cars_with_associate(self, client):
+        for i, status in enumerate(["ACTIVE", "INACTIVE", "ACTIVE"]):
+            payload = {**BASE_PAYLOAD, "id": f"CAR-00{i + 1}", "vin": f"VIN0000000000000{i}", "plate": f"PLATE-00{i}"}
+            client.post("/pegazzo/management/cars", json=payload)
+            car = client.car_repo.get_by_id(f"CAR-00{i + 1}")
+            car.status = status
+            car.associate = [client.car_repo.associates[0]] if i < 2 else []
+
+    def test_list_cars_filter_by_associate(self, authorized_client):
+        self._create_cars_with_associate(authorized_client)
+
+        response = authorized_client.get("/pegazzo/management/cars?associateId=1")
+        assert response.status_code == 200
+        data = response.json()
+        assert {c["id"] for c in data["cars"]} == {"CAR-001", "CAR-002"}
+        assert data["pagination"]["total"] == 2
+
+    def test_list_cars_filter_by_associate_and_status(self, authorized_client):
+        self._create_cars_with_associate(authorized_client)
+
+        response = authorized_client.get("/pegazzo/management/cars?associateId=1&status=ACTIVE")
+        assert [c["id"] for c in response.json()["cars"]] == ["CAR-001"]
+
+    def test_list_cars_filter_by_associate_and_search(self, authorized_client):
+        self._create_cars_with_associate(authorized_client)
+
+        response = authorized_client.get("/pegazzo/management/cars?associateId=1&search=CAR-002")
+        assert [c["id"] for c in response.json()["cars"]] == ["CAR-002"]
+
+    def test_list_cars_filter_by_unknown_associate_returns_empty(self, authorized_client):
+        self._create_cars_with_associate(authorized_client)
+
+        response = authorized_client.get("/pegazzo/management/cars?associateId=999")
+        assert response.status_code == 200
+        assert response.json()["cars"] == []
+        assert response.json()["pagination"]["total"] == 0
+
+    def test_list_cars_filter_by_invalid_associate_id(self, authorized_client):
+        response = authorized_client.get("/pegazzo/management/cars?associateId=0")
+        assert response.status_code == 422
+
+    @pytest.mark.parametrize("query", ["associate_id=999", "cars?associateId=999", "unknown=1"])
+    def test_list_cars_rejects_unknown_query_params(self, authorized_client, query):
+        response = authorized_client.get(f"/pegazzo/management/cars?{query}")
+        assert response.status_code == 422
+
+    def test_list_cars_unknown_query_param_is_reported(self, authorized_client):
+        response = authorized_client.get("/pegazzo/management/cars?associate_id=999")
+        assert response.json()["detail"] == "query → associate_id: Extra inputs are not permitted"
+
+    def test_list_cars_accepts_camel_case_params(self, authorized_client):
+        response = authorized_client.get("/pegazzo/management/cars?associateId=1&sortBy=make&sortOrder=asc&page=1&limit=5")
+        assert response.status_code == 200
 
     def test_list_cars_archived_false_by_default(self, authorized_client):
         """Active cars are returned by default; archived cars are hidden."""

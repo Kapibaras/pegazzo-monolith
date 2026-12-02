@@ -155,12 +155,14 @@ class CarService:
             search=params.search,
             year=params.year,
             archived=params.archived,
+            associate_id=params.associate_id,
         )
         cars = self.repository.list_cars(
             status=params.status,
             search=params.search,
             year=params.year,
             archived=params.archived,
+            associate_id=params.associate_id,
             sort_by=params.sort_by,
             sort_order=params.sort_order,
             limit=params.limit,

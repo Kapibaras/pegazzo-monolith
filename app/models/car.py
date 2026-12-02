@@ -1,4 +1,4 @@
-from sqlalchemy import JSON, Boolean, Column, Date, ForeignKey, Integer, Numeric, String, Table
+from sqlalchemy import JSON, Boolean, Column, Date, ForeignKey, Index, Integer, Numeric, String, Table
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -25,6 +25,11 @@ class Car(Base):
     """Car model class."""
 
     __tablename__ = "car"
+    __table_args__ = (
+        Index("ix_car_id_trgm", "id", postgresql_using="gin", postgresql_ops={"id": "gin_trgm_ops"}),
+        Index("ix_car_make_trgm", "make", postgresql_using="gin", postgresql_ops={"make": "gin_trgm_ops"}),
+        Index("ix_car_model_trgm", "model", postgresql_using="gin", postgresql_ops={"model": "gin_trgm_ops"}),
+    )
     id = Column(String(30), primary_key=True, nullable=False)
     status = Column(String(20), nullable=False)
     make = Column(String(50), nullable=False)

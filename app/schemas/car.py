@@ -204,7 +204,8 @@ class CarListQuerySchema(BaseModel):
         description=(
             "Fuzzy search over make, model and id. "
             "A 4-digit token in the text is treated as a year filter. "
-            "Precedence: exact id > model > make."
+            "Precedence: exact id > model > make > id prefix > id fragment; "
+            "when the text looks like a folio (hyphen, parenthesis or digit) id prefix and fragment go before model."
         ),
     )
     year: str | None = Field(
@@ -215,6 +216,7 @@ class CarListQuerySchema(BaseModel):
         description="Exact year filter (e.g. 2022). Overrides any year token found in search.",
     )
     archived: bool = Field(default=False, description="If true, return only archived cars; otherwise active cars only")
+    associate_id: int | None = Field(default=None, ge=1, description="Return only cars linked to this associate")
     sort_by: CarSortBy = Field(default=CarSortBy.CREATED_AT, description="Field to sort by")
     sort_order: SortOrder = Field(default=SortOrder.DESC, description="Sort direction: asc or desc")
 
