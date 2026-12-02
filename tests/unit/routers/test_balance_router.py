@@ -1,6 +1,8 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
+
 from app.models.balance import Transaction
 from app.models.transaction_metrics import TransactionMetrics
 from app.schemas.balance import (
@@ -1127,3 +1129,24 @@ class TestBalanceRouter:
         r = authorized_client.get("/pegazzo/management/balance/transactions/count")
         assert r.status_code == 200
         assert r.json()["count"] == 2
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "/pegazzo/management/balance/metrics?period=month&yaer=2025",
+            "/pegazzo/management/balance/metrics/simple?mont=1",
+            "/pegazzo/management/balance/metrics/trend?period=month&limt=3",
+            "/pegazzo/management/balance/transactions/count?estatus=PENDING",
+            "/pegazzo/management/balance/transactions?period=month&sortBy=amount",
+        ],
+    )
+    def test_balance_listings_reject_unknown_query_params(self, authorized_client, url):
+        response = authorized_client.get(url)
+        assert response.status_code == 422
+        assert "Extra inputs are not permitted" in response.json()["detail"]
+
+    def test_transactions_keep_snake_case_sort_params(self, authorized_client):
+        response = authorized_client.get(
+            "/pegazzo/management/balance/transactions?period=month&month=1&year=2026&sort_by=amount&sort_order=asc",
+        )
+        assert response.status_code == 200

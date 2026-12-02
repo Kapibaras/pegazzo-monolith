@@ -5,6 +5,7 @@ from app.models.car import Associate, associate_car
 from app.utils.logging_config import logger
 
 from .abstract import DBRepository
+from .search import escape_like
 
 
 class AssociateRepository(DBRepository):
@@ -18,9 +19,8 @@ class AssociateRepository(DBRepository):
         """List all associates, optionally filtered by name or surnames."""
         query = self.db.query(Associate).options(selectinload(Associate.cars))
         if search:
-            query = query.filter(
-                Associate.name.ilike(f"%{search}%") | Associate.surnames.ilike(f"%{search}%"),
-            )
+            pattern = f"%{escape_like(search)}%"
+            query = query.filter(Associate.name.ilike(pattern) | Associate.surnames.ilike(pattern))
         return query.all()
 
     def has_linked_cars(self, associate_id: int) -> bool:
