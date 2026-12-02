@@ -169,6 +169,11 @@ class TestDriverRouter:
         assert len(data["drivers"]) == 0
         assert data["pagination"]["total"] == 2
 
+    @pytest.mark.parametrize("query", ["sort_by=name", "drivers?search=luis", "unknown=1"])
+    def test_list_drivers_rejects_unknown_query_params(self, authorized_client, query):
+        response = authorized_client.get(f"{self.ENDPOINT}?{query}")
+        assert response.status_code == 422
+
     # -----------------------------------------------------------------
     # RBAC
     # -----------------------------------------------------------------

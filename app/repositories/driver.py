@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import case, func, or_, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -27,7 +27,7 @@ from app.utils.logging_config import logger
 
 from .abstract import DBRepository
 from .owned_documents import delete_address_proofs
-from .search import id_match_conditions, set_word_similarity_threshold, word_match
+from .search import ranked_search, set_word_similarity_threshold, word_match
 
 _DRIVER_SORT_COLUMNS = {
     DriverSortBy.NAME: Driver.name,
@@ -166,10 +166,11 @@ class DriverRepository(DBRepository):
 
         Precedence (highest to lowest):
           1. Exact id match (case-insensitive)
-          2. Id prefix match
-          3. Id fragment match
-          4. Surnames fuzzy match (word similarity >= threshold)
-          5. Name fuzzy match (word similarity >= threshold)
+          2. Surnames fuzzy match (word similarity >= threshold)
+          3. Name fuzzy match (word similarity >= threshold)
+          4. Id prefix match
+          5. Id fragment match
+        When the text looks like a folio (hyphen, parenthesis or digit) id prefix and fragment rank before surnames.
         """
         if not search:
             return query
@@ -179,20 +180,13 @@ class DriverRepository(DBRepository):
             return query
 
         set_word_similarity_threshold(self.db)
-        id_exact, id_prefix, id_fragment = id_match_conditions(Driver.id, text)
-        surnames_match = word_match(Driver.surnames, text)
-        name_match = word_match(Driver.name, text)
-
-        priority = case(
-            (id_exact, 5),
-            (id_prefix, 4),
-            (id_fragment, 3),
-            (surnames_match, 2),
-            (name_match, 1),
-            else_=0,
+        match, priority = ranked_search(
+            Driver.id,
+            text,
+            [word_match(Driver.surnames, text), word_match(Driver.name, text)],
         )
 
-        query = query.filter(or_(id_fragment, surnames_match, name_match))
+        query = query.filter(match)
         max_priority = query.with_entities(func.max(priority)).scalar_subquery()
 
         return query.filter(priority > 0, priority == max_priority)

@@ -1,7 +1,7 @@
 import re
 from datetime import UTC, datetime
 
-from sqlalchemy import Integer, case, func, or_, select
+from sqlalchemy import Integer, func, select
 
 from app.enum.balance import SortOrder
 from app.enum.crm import CarSortBy, CarStatus
@@ -16,7 +16,7 @@ from app.models.incidence import Incidence, incidence_document_table
 from app.utils.logging_config import logger
 
 from .abstract import DBRepository
-from .search import id_match_conditions, set_word_similarity_threshold, word_match
+from .search import ranked_search, set_word_similarity_threshold, word_match
 
 _CAR_SORT_COLUMNS = {
     CarSortBy.MAKE: Car.make,
@@ -164,10 +164,11 @@ class CarRepository(DBRepository):
 
         Precedence (highest to lowest), resolved via CASE in a single pass:
           1. Exact id match (case-insensitive)
-          2. Id prefix match
-          3. Id fragment match
-          4. Model fuzzy match (word similarity >= threshold)
-          5. Make fuzzy match (word similarity >= threshold)
+          2. Model fuzzy match (word similarity >= threshold)
+          3. Make fuzzy match (word similarity >= threshold)
+          4. Id prefix match
+          5. Id fragment match
+        When the text looks like a folio (hyphen, parenthesis or digit) id prefix and fragment rank before model.
 
         A 4-digit token inside *search* is extracted as a year filter
         unless *year* is already supplied explicitly.
@@ -188,20 +189,9 @@ class CarRepository(DBRepository):
             return query
 
         set_word_similarity_threshold(self.db)
-        id_exact, id_prefix, id_fragment = id_match_conditions(Car.id, text)
-        model_match = word_match(Car.model, text)
-        make_match = word_match(Car.make, text)
+        match, priority = ranked_search(Car.id, text, [word_match(Car.model, text), word_match(Car.make, text)])
 
-        priority = case(
-            (id_exact, 5),
-            (id_prefix, 4),
-            (id_fragment, 3),
-            (model_match, 2),
-            (make_match, 1),
-            else_=0,
-        )
-
-        query = query.filter(or_(id_fragment, model_match, make_match))
+        query = query.filter(match)
         max_priority = query.with_entities(func.max(priority)).scalar_subquery()
 
         return query.filter(priority > 0, priority == max_priority)

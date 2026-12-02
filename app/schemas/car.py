@@ -204,7 +204,8 @@ class CarListQuerySchema(BaseModel):
         description=(
             "Fuzzy search over make, model and id. "
             "A 4-digit token in the text is treated as a year filter. "
-            "Precedence: exact id > id prefix > id fragment > model > make."
+            "Precedence: exact id > model > make > id prefix > id fragment; "
+            "when the text looks like a folio (hyphen, parenthesis or digit) id prefix and fragment go before model."
         ),
     )
     year: str | None = Field(

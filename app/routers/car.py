@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Body, Depends, status
 
 from app.auth import AuthUser, RequiresAuth
-from app.dependencies import ServiceFactory
+from app.dependencies import ServiceFactory, reject_unknown_query_params
 from app.enum.auth import Role
 from app.schemas.car import (
     CarDetailResponseSchema,
@@ -20,7 +20,12 @@ from app.services.car_folio import CarFolioService
 router = APIRouter(prefix="/management/cars", tags=["Cars"])
 
 
-@router.get("", response_model=CarListResponseSchema, status_code=status.HTTP_200_OK)
+@router.get(
+    "",
+    response_model=CarListResponseSchema,
+    status_code=status.HTTP_200_OK,
+    dependencies=[reject_unknown_query_params(CarListQuerySchema)],
+)
 def list_cars(
     params: CarListQuerySchema = Depends(CarListQuerySchema),
     service: CarService = Depends(ServiceFactory.car_service),
@@ -29,12 +34,13 @@ def list_cars(
     """List cars with optional filters, fuzzy search, sorting and pagination.
 
     - **search**: fuzzy match over make, model and id. A 4-digit token is treated as a year filter.
-      Precedence: exact id > id prefix > id fragment > model > make. Plate is not searched.
+      Precedence: exact id > model > make > id prefix > id fragment; when the text looks like a folio
+      (hyphen, parenthesis or digit) id prefix and fragment go before model. Plate is not searched.
     - **year**: exact year filter (e.g. 2022). Overrides any year token found in search.
     - **archived**: set to true to retrieve archived cars; defaults to false (active cars only).
-    - **associate_id**: only cars linked to this associate; an unknown id returns an empty page.
-    - **sort_by**: make, plate, status, year or created_at.
-    - **sort_order**: asc or desc.
+    - **associateId**: only cars linked to this associate; an unknown id returns an empty page.
+    - **sortBy**: make, plate, status, year or created_at.
+    - **sortOrder**: asc or desc.
     """
     return service.list_cars(params)
 

@@ -123,6 +123,23 @@ class TestCarSearchPrecedence:
         result = self.repo.filter_cars(None, "CR-0", None, False)
         assert [c.id for c in result] == ["TOY-CR-001"]
 
+    def test_model_wins_over_folio_abbreviation(self):
+        self.repo.cars.append(_make_car("US-RIO-SNT(TA)-001", "Nissan", "Sentra"))
+        self.repo.cars.append(_make_car("S-ALP-RIO(TA)-001", "Kia", "Rio"))
+        result = self.repo.filter_cars(None, "rio", None, False)
+        assert [c.id for c in result] == ["S-ALP-RIO(TA)-001"]
+
+    def test_folio_like_text_matches_folio_before_model(self):
+        self.repo.cars.append(_make_car("US-RIO-SNT(TA)-001", "Nissan", "Sentra"))
+        self.repo.cars.append(_make_car("S-ALP-RIO(TA)-001", "Kia", "Rio"))
+        result = self.repo.filter_cars(None, "US-RIO", None, False)
+        assert [c.id for c in result] == ["US-RIO-SNT(TA)-001"]
+
+    def test_letters_without_model_match_fall_back_to_folio(self):
+        self.repo.cars.append(_make_car("US-GDR-VRS(TA)-001", "Nissan", "Versa"))
+        result = self.repo.filter_cars(None, "GDR", None, False)
+        assert [c.id for c in result] == ["US-GDR-VRS(TA)-001"]
+
     def test_exact_id_wins_over_prefix(self):
         self.repo.cars.append(_make_car("NIS-VR-001-B", "Nissan", "Versa", "2021"))
         result = self.repo.filter_cars(None, "NIS-VR-001", None, False)

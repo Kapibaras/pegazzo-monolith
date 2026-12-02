@@ -8,7 +8,7 @@ from app.enum.balance import SortOrder
 from app.enum.crm import CarSortBy, DriverSortBy
 from app.repositories.car import CarRepository
 from app.repositories.driver import DriverRepository
-from app.repositories.search import escape_like
+from app.repositories.search import escape_like, looks_like_folio
 
 
 def _sql(query: Query) -> str:
@@ -51,6 +51,23 @@ class TestEscapeLike:
         assert escape_like("VRS(TA)") == "VRS(TA)"
 
 
+class TestLooksLikeFolio:
+    """Folio detection used to rank id matches."""
+
+    @pytest.mark.parametrize("text", ["US-GDR", "VRS(TA)", "0002", "CD-ANA"])
+    def test_folio_like(self, text):
+        assert looks_like_folio(text) is True
+
+    @pytest.mark.parametrize("text", ["ana", "Rio", "nissan versa", "VRS"])
+    def test_plain_text(self, text):
+        assert looks_like_folio(text) is False
+
+
+def _case_order(sql: str, first: str, second: str) -> bool:
+    case_sql = sql[sql.index("CASE") :]
+    return case_sql.index(first) < case_sql.index(second)
+
+
 class TestCarSearchQuery:
     """SQL built by the car search."""
 
@@ -80,6 +97,16 @@ class TestCarSearchQuery:
 
         assert {"CD\\_0\\%", "CD\\_0\\%%", "%CD\\_0\\%%"} <= params
 
+    def test_plain_text_ranks_model_before_id_prefix(self, search_db):
+        sql = _sql(_list_cars(search_db, "Rio"))
+
+        assert _case_order(sql, "car.model %%> 'Rio'", "car.id ILIKE 'Rio%%'")
+
+    def test_folio_like_text_ranks_id_prefix_before_model(self, search_db):
+        sql = _sql(_list_cars(search_db, "US-RIO"))
+
+        assert _case_order(sql, "car.id ILIKE 'US-RIO%%'", "car.model %%> 'US-RIO'")
+
     def test_associate_filter(self, search_db):
         sql = _sql(_list_cars(search_db, None, associate_id=7))
 
@@ -97,4 +124,10 @@ class TestDriverSearchQuery:
         assert "driver.surnames %%> 'CD-001'" in sql
         assert "driver.name %%> 'CD-001'" in sql
         assert "> 0" in sql
+        assert _case_order(sql, "driver.id ILIKE 'CD-001%%'", "driver.surnames %%> 'CD-001'")
         search_db[1].assert_called_once()
+
+    def test_plain_text_ranks_surnames_before_id_prefix(self, search_db):
+        sql = _sql(_list_drivers(search_db, "ana"))
+
+        assert _case_order(sql, "driver.surnames %%> 'ana'", "driver.id ILIKE 'ana%%'")

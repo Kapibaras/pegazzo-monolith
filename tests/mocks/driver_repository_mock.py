@@ -5,6 +5,7 @@ from app.enum.crm import DriverSortBy, DriverStatus
 from app.models.contract import Contract
 from app.models.document import Document
 from app.models.driver import Driver
+from tests.mocks.search import ranked_matches
 
 _SEED_DRIVERS = [
     Driver(
@@ -127,20 +128,8 @@ class DriverRepositoryMock:
         if not text:
             return result
 
-        for id_match in (
-            lambda driver_id: driver_id == text,
-            lambda driver_id: driver_id.startswith(text),
-            lambda driver_id: text in driver_id,
-        ):
-            id_matches = [d for d in result if id_match(d.id.lower())]
-            if id_matches:
-                return id_matches
-
-        surname_matches = [d for d in result if text in d.surnames.lower()]
-        if surname_matches:
-            return surname_matches
-
-        return [d for d in result if text in d.name.lower()]
+        fields = [lambda d: text in d.surnames.lower(), lambda d: text in d.name.lower()]
+        return ranked_matches(result, text, fields)
 
     def count_drivers(self, status: DriverStatus | None, search: str | None, archived: bool) -> int:
         return len(self._filter(status, search, archived))

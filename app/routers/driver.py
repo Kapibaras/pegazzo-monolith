@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, Path, Query, status
 
 from app.auth import AuthUser, RequiresAuth
-from app.dependencies import ServiceFactory
+from app.dependencies import ServiceFactory, reject_unknown_query_params
 from app.enum.auth import Role
 from app.schemas.driver import (
     DriverCreateSchema,
@@ -20,7 +20,12 @@ from app.services.driver import DriverService
 router = APIRouter(prefix="/management/drivers", tags=["Drivers"])
 
 
-@router.get("", response_model=DriverListResponseSchema, status_code=status.HTTP_200_OK)
+@router.get(
+    "",
+    response_model=DriverListResponseSchema,
+    status_code=status.HTTP_200_OK,
+    dependencies=[reject_unknown_query_params(DriverListQuerySchema)],
+)
 def list_drivers(
     params: Annotated[DriverListQuerySchema, Query()],
     service: DriverService = Depends(ServiceFactory.driver_service),

@@ -6,6 +6,7 @@ from app.enum.crm import CarSortBy, CarStatus
 from app.models.car import Associate, Car, Insurance
 from app.models.contract import Contract
 from app.models.document import Document
+from tests.mocks.search import ranked_matches
 
 _YEAR_RE = re.compile(r"\b(\d{4})\b")
 
@@ -123,21 +124,11 @@ class CarRepositoryMock:
 
         t = text.lower()
         tokens = t.split()
-
-        for id_match in (
-            lambda car_id: car_id == t,
-            lambda car_id: car_id.startswith(t),
-            lambda car_id: t in car_id,
-        ):
-            id_matches = [c for c in result if id_match(c.id.lower())]
-            if id_matches:
-                return id_matches
-
-        model_matches = [c for c in result if any(tok in c.model.lower() for tok in tokens)]
-        if model_matches:
-            return model_matches
-
-        return [c for c in result if any(tok in c.make.lower() for tok in tokens)]
+        fields = [
+            lambda c: any(tok in c.model.lower() for tok in tokens),
+            lambda c: any(tok in c.make.lower() for tok in tokens),
+        ]
+        return ranked_matches(result, t, fields)
 
     def count_cars(
         self,
