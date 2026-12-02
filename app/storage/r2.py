@@ -114,7 +114,7 @@ def delete_documents_best_effort(keys: list[str]) -> int:
     for key in keys:
         try:
             delete_document(key)
-        except Exception as ex:
+        except Exception as ex:  # noqa: BLE001, RUF100
             logger.error("Storage delete failed for '%s': %s", key, ex, exc_info=True)
         else:
             deleted += 1
@@ -186,7 +186,7 @@ def soft_delete_documents_best_effort(keys: list[str]) -> None:
     for key in keys:
         try:
             soft_delete_document(key)
-        except Exception as ex:
+        except Exception as ex:  # noqa: BLE001, RUF100
             logger.error("Storage cleanup failed for '%s': %s", key, ex, exc_info=True)
 
 
