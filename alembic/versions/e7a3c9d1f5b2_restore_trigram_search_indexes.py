@@ -1,7 +1,7 @@
 """Restore trigram GIN indexes for car and driver search - PGZ-186
 
 Revision ID: e7a3c9d1f5b2
-Revises: b9d5f2a7c3e1
+Revises: d4f9b2c6a1e8
 Create Date: 2026-11-30 12:00:00.000000
 
 """
@@ -10,7 +10,7 @@ from typing import Sequence, Union
 from alembic import op
 
 revision: str = 'e7a3c9d1f5b2'
-down_revision: Union[str, Sequence[str], None] = 'b9d5f2a7c3e1'
+down_revision: Union[str, Sequence[str], None] = 'd4f9b2c6a1e8'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

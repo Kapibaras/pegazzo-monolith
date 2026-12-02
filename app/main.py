@@ -1,4 +1,5 @@
 import secrets
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.exceptions import RequestValidationError
@@ -11,13 +12,16 @@ from mangum import Mangum
 import app.auth.core
 import app.database.events
 from app.config import CORS_ORIGINS, DEBUG, DOCS_PASSWORD, DOCS_USER, ENVIRONMENT, AppConfig
+from app.config.validation import validate_ai_settings
 from app.database.core import test_connection
+from app.errors import PegazzoException
 from app.routers import (
     associate_router,
     auth_router,
     balance_router,
     car_model_router,
     car_router,
+    document_analysis_router,
     document_router,
     driver_router,
     garage_router,
@@ -30,7 +34,17 @@ from app.routers import (
 
 _serve_openapi = ENVIRONMENT == "LOCAL"
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Validate the AI settings and the database connection on startup."""
+    validate_ai_settings()
+    test_connection()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     debug=DEBUG,
     title=AppConfig.NAME,
     description=AppConfig.DESCRIPTION,
@@ -116,6 +130,15 @@ else:
 # * EXCEPTION HANDLERS * #
 
 
+@app.exception_handler(PegazzoException)
+async def pegazzo_exception_handler(_request, exc: PegazzoException):
+    """Return { "detail": "..." }, plus a stable "code" when the exception defines one."""
+    content = {"detail": exc.detail}
+    if exc.code:
+        content["code"] = exc.code
+    return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_request, exc: RequestValidationError):
     """Normalize Pydantic validation errors to { "detail": "..." }."""
@@ -145,12 +168,6 @@ def root():
     return {"message": "Bienvenido a la API de Pegazzo Drivers"}
 
 
-@app.on_event("startup")
-def on_startup():
-    """Startup event handler."""
-    test_connection()
-
-
 # * ROUTERS * #
 
 app.include_router(health_router)
@@ -161,6 +178,7 @@ app.include_router(insurance_router, prefix="/pegazzo")
 app.include_router(associate_router, prefix="/pegazzo")
 app.include_router(car_model_router, prefix="/pegazzo")
 app.include_router(car_router, prefix="/pegazzo")
+app.include_router(document_analysis_router, prefix="/pegazzo")
 app.include_router(document_router, prefix="/pegazzo")
 app.include_router(driver_router, prefix="/pegazzo")
 app.include_router(garage_router, prefix="/pegazzo")
