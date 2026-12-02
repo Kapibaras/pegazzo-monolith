@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Body, Depends, Path, status
 
 from app.auth import AuthUser, RequiresAuth
-from app.dependencies import ServiceFactory
+from app.dependencies import ServiceFactory, reject_unknown_query_params
 from app.enum.auth import Role
 from app.schemas.balance import (
     BalanceMetricsDetailedQuerySchema,
@@ -102,6 +102,7 @@ def authorize_transaction(
     "/metrics",
     response_model=BalanceMetricsDetailedResponseSchema,
     status_code=status.HTTP_200_OK,
+    dependencies=[reject_unknown_query_params(BalanceMetricsDetailedQuerySchema)],
 )
 def get_management_metrics(
     params: BalanceMetricsDetailedQuerySchema = Depends(BalanceMetricsDetailedQuerySchema),
@@ -117,7 +118,12 @@ def get_management_metrics(
     )
 
 
-@router.get("/metrics/simple", response_model=BalanceMetricsSimpleResponseSchema, status_code=status.HTTP_200_OK)
+@router.get(
+    "/metrics/simple",
+    response_model=BalanceMetricsSimpleResponseSchema,
+    status_code=status.HTTP_200_OK,
+    dependencies=[reject_unknown_query_params(BalanceMetricsQuerySchema)],
+)
 def get_metrics(
     params: BalanceMetricsQuerySchema = Depends(BalanceMetricsQuerySchema),
     service: BalanceService = Depends(ServiceFactory.balance_service),
@@ -127,7 +133,12 @@ def get_metrics(
     return service.get_metrics(month=params.month, year=params.year)
 
 
-@router.get("/metrics/trend", response_model=BalanceTrendResponseSchema, status_code=status.HTTP_200_OK)
+@router.get(
+    "/metrics/trend",
+    response_model=BalanceTrendResponseSchema,
+    status_code=status.HTTP_200_OK,
+    dependencies=[reject_unknown_query_params(BalanceTrendQuerySchema)],
+)
 def get_trend(
     params: BalanceTrendQuerySchema = Depends(BalanceTrendQuerySchema),
     service: BalanceService = Depends(ServiceFactory.balance_service),
@@ -141,6 +152,7 @@ def get_trend(
     "/transactions/count",
     response_model=TransactionCountResponseSchema,
     status_code=status.HTTP_200_OK,
+    dependencies=[reject_unknown_query_params(TransactionCountQuerySchema)],
 )
 def get_transactions_count(
     params: TransactionCountQuerySchema = Depends(TransactionCountQuerySchema),
@@ -151,7 +163,12 @@ def get_transactions_count(
     return service.get_transactions_count(month=params.month, year=params.year, status=params.status)
 
 
-@router.get("/transactions", response_model=BalanceTransactionsResponseSchema, status_code=status.HTTP_200_OK)
+@router.get(
+    "/transactions",
+    response_model=BalanceTransactionsResponseSchema,
+    status_code=status.HTTP_200_OK,
+    dependencies=[reject_unknown_query_params(BalanceTransactionsQuerySchema)],
+)
 def get_balance_transactions(
     params: BalanceTransactionsQuerySchema = Depends(BalanceTransactionsQuerySchema),
     service: BalanceService = Depends(ServiceFactory.balance_service),

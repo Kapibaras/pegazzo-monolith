@@ -6,8 +6,10 @@ from sqlalchemy.orm import Query, Session
 
 from app.enum.balance import SortOrder
 from app.enum.crm import CarSortBy, DriverSortBy
+from app.repositories.associate import AssociateRepository
 from app.repositories.car import CarRepository
 from app.repositories.driver import DriverRepository
+from app.repositories.insurance import InsuranceRepository
 from app.repositories.search import escape_like, looks_like_folio
 
 
@@ -131,3 +133,21 @@ class TestDriverSearchQuery:
         sql = _sql(_list_drivers(search_db, "ana"))
 
         assert _case_order(sql, "driver.surnames %%> 'ana'", "driver.id ILIKE 'ana%%'")
+
+
+class TestCatalogSearchQuery:
+    """Associate and insurance searches match wildcards literally."""
+
+    def test_associate_search_escapes_wildcards(self, search_db):
+        db, _, queries = search_db
+        AssociateRepository(db).list_all(search="a_%")
+        params = set(queries[-1].statement.compile(dialect=postgresql.dialect()).params.values())
+
+        assert params == {"%a\\_\\%%"}
+
+    def test_insurance_search_escapes_wildcards(self, search_db):
+        db, _, queries = search_db
+        InsuranceRepository(db).list_all(search="a_%")
+        params = set(queries[-1].statement.compile(dialect=postgresql.dialect()).params.values())
+
+        assert params == {"%a\\_\\%%"}

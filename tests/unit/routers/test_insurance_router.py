@@ -1,3 +1,6 @@
+import pytest
+
+
 class TestInsuranceRouter:
     """Tests for /pegazzo/management/cars/insurance endpoints."""
 
@@ -64,6 +67,11 @@ class TestInsuranceRouter:
         response = authorized_client.get("/pegazzo/management/cars/insurance?search=INEXISTENTE")
         assert response.status_code == 200
         assert response.json() == []
+
+    @pytest.mark.parametrize("query", ["serch=AXA", "insurance?search=AXA"])
+    def test_list_insurances_rejects_unknown_query_params(self, authorized_client, query):
+        response = authorized_client.get(f"/pegazzo/management/cars/insurance?{query}")
+        assert response.status_code == 422
 
     def test_list_insurances_unauthenticated(self, client):
         response = client.get("/pegazzo/management/cars/insurance")
