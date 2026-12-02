@@ -183,13 +183,134 @@ Document analysis calls Gemini **synchronously inside the API request** (no Cele
 | `GOOGLE_API_KEY` | Google AI Studio API key for Gemini | — (required outside `LOCAL`) | **Yes** | Local `.env` · Dokploy dev/staging/prod → **API service** |
 | `GEMINI_MODEL` | Gemini model used for extraction | `gemini-3.6-flash` | No | Local `.env` · Dokploy → API service |
 | `GEMINI_TIMEOUT_SECONDS` | Timeout for a single provider call | `20` | No | Local `.env` · Dokploy → API service |
-| `AI_MAX_DOCUMENT_BYTES` | Max document size accepted for analysis; same as the frontend upload limit (provisional, final value in PGZ-187) | `15728640` (15 MB) | No | Local `.env` · Dokploy → API service |
+| `AI_MAX_DOCUMENT_BYTES` | Max size of each file sent to analysis; same as the frontend upload limit (provisional, final value in PGZ-187) | `15728640` (15 MB) | No | Local `.env` · Dokploy → API service |
 | `AI_RETRY_BUDGET_SECONDS` | Total retry budget within one request (must be `>= GEMINI_TIMEOUT_SECONDS`) | `20` | No | Local `.env` · Dokploy → API service |
 
 > [!IMPORTANT]
 > `GOOGLE_API_KEY` lives **only on the backend API service**. Do not add it to the Celery worker or beat, never log it, and never return it in `/health` or error responses.
 
 Timeout chain that must hold: `GEMINI_TIMEOUT_SECONDS` <= `AI_RETRY_BUDGET_SECONDS` < proxy timeout (Traefik/Dokploy, manual check).
+
+---
+
+## 📄 Document analysis: temporary storage and promotion
+
+Registration documents are uploaded and analyzed **before** the car, driver or associate exists. They live in a temporary area until the person saves a section of the registration; only then do they become final `Document` rows.
+
+### Lifecycle of an analysis (`document_analysis`)
+
+```
+uploaded ──analysis (PGZ-124)──> analyzed | rejected | failed ──section saved──> consumed
+uploaded ──section saved (evidence-only types, e.g. plates)──────────────────> consumed
+```
+
+1. `POST /pegazzo/management/documents/analysis/upload-url` (`OWNER`, `ADMIN`) validates the declared type, the number of files, the content types and the sizes (max 15 MB, `DocumentConfig.MAX_FILE_BYTES`), creates the row with `status = uploaded` and returns one presigned PUT per file (`Content-Type` and `Content-Length` are signed, URLs expire after 1 hour).
+2. The browser PUTs the files directly to R2; the analysis endpoint (PGZ-124) fills the result columns and stores the `etag` of each file it read (`download_document`) in its `files` entry. The promotion only copies that exact version (`CopySourceIfMatch`); a file uploaded again after the analysis is rejected with `analysis_file_changed`.
+3. A section endpoint calls `promote_analyses`: the files are copied to their final keys, one `Document` is created per file (linked by `document.analysis_id`) and the analysis becomes `consumed`.
+4. Not consumed analyses older than **24 h** are deleted with their temporary files by the hourly beat task `cleanup-expired-analyses`. The R2 lifecycle rule (`private/tmp/` expires after 1 day) is the safety net.
+
+An `analysis_id` is only usable by the user who created it; another user gets `404 analysis_not_found`.
+
+### Storage keys
+
+| Kind | Key in the documents bucket |
+|---|---|
+| Temporary file | `private/tmp/analysis/{analysis_id}/{index}.{ext}` |
+| Final document | `private/{entity_type}/{entity_id}/{uuid}.{ext}` |
+
+`document.url` and `document_analysis.files[].key` store keys **without** the `private/` prefix; the R2 helpers add it.
+
+### Error codes
+
+Errors keep the `{ "detail": "..." }` shape and add a stable `code` the frontend can rely on: `document_type_not_allowed`, `too_many_files`, `unsupported_content_type`, `empty_file`, `file_too_large`, `analysis_not_found`, `analysis_consumed`, `analysis_not_analyzed`, `analysis_file_missing`, `analysis_file_changed`, `analysis_duplicated`, `manual_entry_requires_owner`, `manual_entry_not_allowed`.
+
+### Calling the promotion from a section endpoint
+
+`promote_analyses` **never commits**: it flushes in the caller's session so the section data and its documents are committed together. The section service commits, then deletes the temporary files; on any failure it rolls back and deletes the copied final files.
+
+```python
+from app.enum.crm import DocumentEntityType
+from app.services.document_analysis import FinalValues, finalize_promotion, rollback_promotion
+
+result = None
+try:
+    car = self.repository.save_identity(car_id, body, commit=False)  # non-committing section write
+    result = self.analysis_service.promote_analyses(
+        entity_type=DocumentEntityType.CAR,
+        entity_id=car.id,
+        analysis_ids=body.analysis_ids,
+        manual_analysis_ids=body.manual_analysis_ids,  # OWNER only, failed / rejected analyses
+        allowed_types={"circulation_card", "plates"},  # identity section (PGZ-183); the invoice goes in section B
+        final_values={doc.analysis_id: FinalValues(fields=doc.fields, expiry_date=doc.expiry_date) for doc in body.documents},
+        caller=user,
+    )
+    self.repository.commit()
+except Exception:
+    self.repository.rollback()
+    if result is not None:
+        rollback_promotion(result)  # removes the copied final files; temporary files stay for a retry
+    raise
+finalize_promotion(result)  # best effort: deletes the temporary files
+```
+
+Rules enforced by the promotion: analyzable types need `status = analyzed`; evidence-only types are promoted from `uploaded`; manual entry (`manual_analysis_ids`) requires `OWNER` and an analysis that is `failed`, or `rejected` for any reason except `wrong_document`. Analyzed documents are saved as `valid` and verified by the caller; manual and evidence-only ones as `not_analyzed` (manual ones verified by the owner).
+
+---
+
+## 🔎 Document extraction service (Gemini)
+
+`app/documents/extraction/` reads the files of one analysis and returns the type it sees plus the raw fields of the declared type. It is used by the synchronous analysis endpoint (PGZ-124); validation and prefill (PGZ-169/170/171) work on its output.
+
+```python
+from app.documents.extraction import ExtractionFile, ExtractionOptions, get_document_extractor
+
+result = await get_document_extractor().extract(
+    [ExtractionFile(front_bytes, "image/jpeg"), ExtractionFile(back_bytes, "image/jpeg")],  # INE: two parts, one call
+    "ine",
+    ExtractionOptions(analysis_id=str(analysis.id), attempt=1),
+)
+result.detected_type, result.issuing_state, result.expiry_source, result.fields  # raw values, strings or None
+result.unreadable_fields  # printed but not legible (their value is None)
+result.input_tokens, result.output_tokens, result.estimated_cost, result.duration_ms, result.pages_sent
+```
+
+- `DocumentExtractor` (protocol, `base.py`) is what the pipeline and the tests depend on; `GeminiExtractor` (`gemini.py`) is the only implementation. It uses the async client (`client.aio`), so it never blocks the event loop.
+- Files are always sent **inline as bytes** (`Part.from_bytes`), never through the Files API (it keeps a copy at Google) and never as URLs. The quality gate (PGZ-165) returns normalized bytes, and PDFs are split before sending anyway.
+- Structured output: a response schema per type (every field a nullable string) plus `detected_type` (any `DocumentType` value or `unknown`), `issuing_state` and `expiry_source` (`printed` / `rule` / `none`). The prompt treats the declared type as a hint and tells the model never to invent dates.
+- Empty fields: a `None` value listed in `unreadable_fields` is printed but not legible (an extraction error); a `None` value not listed is not printed on the document (fine). The model cannot flag what it cannot see at all (a cut-off half), so validation (PGZ-170) must also treat an empty `expected_fields` entry as an error.
+- Errors (`errors.py`): `503`, `429`, other `5xx`, timeouts, connection errors and invalid provider responses (a body that is not valid JSON or has an unexpected shape) → `ProviderUnavailableError` (retryable; the endpoint retries within `AI_RETRY_BUDGET_SECONDS`). Other `4xx`, requests the SDK cannot build, blocked or truncated responses, model output that is not valid JSON and unreadable PDFs → `ExtractionError` (not retryable). **The service never sleeps or retries**; the SDK runs with its default "never retry" policy.
+- Call log: one line per provider call, `document_extraction_call {json}` with analysis id, declared and detected type, files, pages sent, model, attempt, duration, tokens, estimated cost and outcome. It never contains extracted values, file contents, URLs or the key.
+- Cost: `ExtractionConfig.GEMINI_PRICES` (USD per 1M tokens, output includes thinking tokens). Confirm them against Google's price list.
+- Size limits: each file up to `AI_MAX_DOCUMENT_BYTES` (empty files are rejected), and the sum after the page split up to `ExtractionConfig.INLINE_REQUEST_MAX_BYTES` (50 MB) → `InputTooLargeError`.
+
+### Page strategy
+
+Set per type with `default_pages` in its JSON definition: `"all"` or `{"first": n, "last": m}`. Images always count as one page. PDFs are split with `pypdf`; a PDF that keeps every page is sent unchanged. There is no page-count limit on uploads, only the size limit.
+
+| Type | Pages sent |
+|---|---|
+| `amortization_table` | first page |
+| `credit_contract` | first 2 + last |
+| `insurance_policy` | first 2 |
+| `ine`, `circulation_card` | all |
+| any other type | first 3 (`ExtractionConfig.DEFAULT_PAGES`) |
+
+### Adding a new document type
+
+1. Add the value to `DocumentType` (`app/enum/document.py`). The column is a `String(40)`, so no migration is needed.
+2. Create `app/documents/doc_types/<type>.json`; the registry loads it at import time and fails if the name is not a `DocumentType`:
+   - `name`, `label_es`, `allowed_entity_types`, `has_expiry`, `ai_analyzable` (and `max_files` if it has several parts).
+   - For extraction: `document_label` (English description for the prompt), `expected_doc_type` (words of the printed title), `expiry_field` (field holding the expiry, or `null`), `default_pages` (optional), `fields` (name → generic description), `expected_fields` / `optional_fields`, `validators`, `acceptance` and `extra_instructions` (type-specific hints, kept generic).
+3. If it can be uploaded in a registration flow, add it to `_REGISTRATION_CANDIDATES` in `app/documents/registry.py`.
+4. Add it to the tests of `tests/unit/documents/` (registry, prompt, page strategy).
+
+The pre-commit JSON hook reformats the definition (2-space indent, non-ASCII escaped); that is expected.
+
+Opt-in integration test against the real API (skipped by default):
+
+```bash
+RUN_GEMINI_INTEGRATION=1 GEMINI_SAMPLE_TYPE=ine GEMINI_SAMPLE_FILES="front.jpg;back.jpg" pipenv run pytest tests/integration -q --no-cov
+```
 
 ---
 

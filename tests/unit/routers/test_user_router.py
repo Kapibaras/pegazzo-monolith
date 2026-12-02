@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 
 from app.schemas.user import ActionSuccess, UserSchema
@@ -54,6 +56,13 @@ class TestUserRouter:
         data = response.json()
         assert "message" in data
         assert ActionSuccess.model_validate(data)
+
+    def test_delete_user_who_verified_documents(self, authorized_client):
+        with patch("tests.mocks.user_repository_mock.UserRepositoryMock.has_verified_documents", return_value=True):
+            response = authorized_client.delete("/pegazzo/internal/user/testuser")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == "User verified documents and cannot be deleted"
 
     def test_update_user_name(self, authorized_client):
         """Test updating a user name."""
