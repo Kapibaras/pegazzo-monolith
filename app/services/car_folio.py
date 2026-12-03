@@ -1,7 +1,14 @@
+from app.enum.crm import CarTransmission
 from app.errors.car import AssociateNotFoundException, CarModelNotFoundException
 from app.repositories.car import CarRepository
 from app.repositories.car_model import CarModelRepository
 from app.schemas.car_folio import CarFolioRequestSchema, CarFolioResponseSchema
+
+FOLIO_TRANSMISSION_CODES = {
+    CarTransmission.TM: "TM",
+    CarTransmission.TA: "TA",
+    CarTransmission.TA_CVT: "TA",
+}
 
 
 def _owner_prefix(is_us_owner: bool, legal_owner_is_pegazzo: bool) -> str:
@@ -42,5 +49,5 @@ class CarFolioService:
         consecutive = self.car_repo.count_cars_for_associate(data.associate_id) + 1
         consecutive_str = str(consecutive).zfill(2)
 
-        folio = f"{prefix}-{initials}-{car_model.abbreviation}({data.transmission})-{consecutive_str}"
+        folio = f"{prefix}-{initials}-{car_model.abbreviation}({FOLIO_TRANSMISSION_CODES[data.transmission]})-{consecutive_str}"
         return CarFolioResponseSchema(folio=folio)

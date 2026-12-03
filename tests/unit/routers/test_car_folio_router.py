@@ -67,6 +67,19 @@ class TestCarFolioRouter:
         assert response.status_code == 400
         assert "catalog" in response.json()["detail"].lower()
 
+    def test_ta_cvt_transmission_uses_ta_code(self, authorized_client):
+        _seed_car_model(authorized_client)
+        payload = {**BASE_PAYLOAD, "transmission": "TA_CVT"}
+        response = authorized_client.post("/pegazzo/management/cars/folio", json=payload)
+        assert response.status_code == 200
+        assert response.json()["folio"] == "S-JP-MZ2(TA)-01"
+
+    def test_invalid_transmission_returns_422(self, authorized_client):
+        _seed_car_model(authorized_client)
+        payload = {**BASE_PAYLOAD, "transmission": "Automatic"}
+        response = authorized_client.post("/pegazzo/management/cars/folio", json=payload)
+        assert response.status_code == 422
+
     def test_missing_required_field_returns_422(self, authorized_client):
         payload = {k: v for k, v in BASE_PAYLOAD.items() if k != "associateId"}
         response = authorized_client.post("/pegazzo/management/cars/folio", json=payload)

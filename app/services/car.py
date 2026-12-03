@@ -12,6 +12,7 @@ from app.errors.car import (
     CarNotArchivedException,
     CarNotFoundException,
     CarPlateAlreadyExistsException,
+    CarStatusNotAssignableException,
     CarVinAlreadyExistsException,
     InsuranceProviderNotFoundException,
     PolicyExpirationDateInPastException,
@@ -25,6 +26,7 @@ from app.schemas.car import (
     CarListQuerySchema,
     CarListResponseSchema,
     CarSchema,
+    CarTireSchema,
     CarUpdateSchema,
     DocumentDetailSchema,
     InsuranceDetailSchema,
@@ -118,12 +120,8 @@ class CarService:
             odometer=car.odometer,
             doors_number=car.doors_number,
             passengers_number=car.passengers_number,
-            tire_specification=car.tire_specification,
-            unit_value=float(car.unit_value),
             unit_billing_value=float(car.unit_billing_value),
             bill_number=car.bill_number,
-            public_vehicle_registry=car.public_vehicle_registry,
-            alta_public_vehicle_registry=car.alta_public_vehicle_registry,
             battery_model=car.battery_model,
             battery_serial_number=car.battery_serial_number,
             battery_date=car.battery_date,
@@ -134,6 +132,10 @@ class CarService:
             financing_purchase_date=car.financing_purchase_date,
             financing_term_months=car.financing_term_months,
             financing_remaining_amount=car.financing_remaining_amount,
+            financing_contract_number=car.financing_contract_number,
+            agency_color=car.agency_color,
+            notes=car.notes,
+            tires=[CarTireSchema.model_validate(tire) for tire in self.repository.get_car_tires(car_id)],
             features=car.features,
             details=car.details,
             agency_image=car.agency_image,
@@ -203,7 +205,8 @@ class CarService:
             model=data.model,
             year=data.year,
             color=data.color,
-            status=CarStatus.INACTIVE,
+            agency_color=data.agency_color,
+            status=CarStatus.AVAILABLE,
             vin=data.vin,
             plate=data.plate,
             body_type=data.body_type,
@@ -213,12 +216,8 @@ class CarService:
             odometer=data.odometer,
             doors_number=data.doors_number,
             passengers_number=data.passengers_number,
-            tire_specification=data.tire_specification,
-            unit_value=data.unit_value,
             unit_billing_value=data.unit_billing_value,
             bill_number=data.bill_number,
-            public_vehicle_registry=data.public_vehicle_registry,
-            alta_public_vehicle_registry=data.alta_public_vehicle_registry,
             battery_model=data.battery_model,
             battery_serial_number=data.battery_serial_number,
             battery_date=data.battery_date,
@@ -229,6 +228,7 @@ class CarService:
             financing_purchase_date=data.financing_purchase_date,
             financing_term_months=data.financing_term_months,
             financing_remaining_amount=data.financing_remaining_amount,
+            financing_contract_number=None if data.is_financed_liquidated else data.financing_contract_number,
             features=data.features,
             details=data.details,
             insurance_provider_id=data.insurance_provider_id,
@@ -271,6 +271,9 @@ class CarService:
             if missing:
                 raise CarFinancingDataRequiredException(missing)
 
+        if resulting["is_financed_liquidated"]:
+            changes["financing_contract_number"] = None
+
         for field, value in changes.items():
             setattr(car, field, value)
         if associate is not None:
@@ -279,9 +282,11 @@ class CarService:
         return self.repository.update_car(car)
 
     def update_status(self, car_id: str, new_status: CarStatus) -> Car:
-        """Change the operational status of a car."""
+        """Change the status of a car; ARCHIVED is only set by `archive_car`."""
+        if new_status == CarStatus.ARCHIVED:
+            raise CarStatusNotAssignableException
         car = self._get_active_car(car_id)
-        if car.archived_at is not None:
+        if car.status == CarStatus.ARCHIVED:
             raise CarArchivedException(car_id)
         car.status = new_status
         return self.repository.update_car(car)
@@ -289,18 +294,22 @@ class CarService:
     def archive_car(self, car_id: str) -> Car:
         """Archive a car unless it is already archived or has an active or upcoming contract."""
         car = self._get_active_car(car_id)
-        if car.archived_at is not None:
+        if car.status == CarStatus.ARCHIVED:
             raise CarAlreadyArchivedException(car_id)
         if self.repository.get_open_contract_for_car(car_id):
             raise CarHasActiveAssignmentException
-        return self.repository.set_archived(car, datetime.now(UTC))
+        car.status = CarStatus.ARCHIVED
+        car.archived_at = datetime.now(UTC)
+        return self.repository.update_car(car)
 
     def unarchive_car(self, car_id: str) -> Car:
-        """Restore an archived car."""
+        """Restore an archived car as AVAILABLE."""
         car = self._get_active_car(car_id)
-        if car.archived_at is None:
+        if car.status != CarStatus.ARCHIVED:
             raise CarNotArchivedException(car_id)
-        return self.repository.set_archived(car, None)
+        car.status = CarStatus.AVAILABLE
+        car.archived_at = None
+        return self.repository.update_car(car)
 
     def delete_car(self, car_id: str) -> ActionSuccess:
         """Delete an archived car.
@@ -310,7 +319,7 @@ class CarService:
         documents; their storage objects are moved to the `deleted/` prefix (best effort).
         """
         car = self._get_active_car(car_id)
-        if car.archived_at is None:
+        if car.status != CarStatus.ARCHIVED:
             raise CarMustBeArchivedException
 
         if self.repository.has_history(car_id):
