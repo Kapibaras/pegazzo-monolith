@@ -15,7 +15,8 @@ Downgrade (lossy):
 - status: AVAILABLE / RENTED -> ACTIVE, IN_REPAIR -> IN_MAINTENANCE, ARCHIVED -> INACTIVE (archived_at is kept).
   The original ACTIVE / INACTIVE distinction is lost.
 - transmission: TA / TA_CVT -> Automatic, TM -> Manual. The original free text is lost.
-- tire_specification is restored from the FL tire; tire brand and mileage are lost.
+- tire_specification comes back nullable (it was NOT NULL) and is restored from the FL tire; tire brand and
+  mileage are lost.
 - unit_value, public_vehicle_registry and alta_public_vehicle_registry come back nullable and empty.
 - agency_color and financing_contract_number are dropped with their data.
 """
