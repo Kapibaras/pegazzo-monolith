@@ -23,6 +23,24 @@ class TestCanonicalCarColor:
     def test_unknown_color_returns_none(self, value):
         assert canonical_car_color(value) is None
 
+    def test_list_is_the_one_of_the_design(self):
+        assert CAR_COLORS == (
+            "Blanco",
+            "Negro",
+            "Gris",
+            "Plata",
+            "Rojo",
+            "Azul",
+            "Verde",
+            "Amarillo",
+            "Naranja",
+            "Café",
+            "Beige",
+            "Dorado",
+            "Morado",
+            "Rosa",
+        )
+
     def test_every_listed_color_is_its_own_canonical_value(self):
         assert all(canonical_car_color(color) == color for color in CAR_COLORS)
 
