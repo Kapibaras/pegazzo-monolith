@@ -108,12 +108,12 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('id'),
         sa.UniqueConstraint('car_id', 'position', name='uq_car_tire_car_position'),
     )
-    positions = ', '.join(f"('{position}')" for position in TIRE_POSITIONS)
+    positions = ' UNION ALL '.join(f"SELECT '{position}' AS position" for position in TIRE_POSITIONS)
     op.execute(
         f"""
         INSERT INTO car_tire (car_id, position, specification, created_at, updated_at)
-        SELECT car.id, p.position, NULLIF(TRIM(car.tire_specification), ''), now(), now()
-        FROM car CROSS JOIN (VALUES {positions}) AS p(position)
+        SELECT car.id, p.position, NULLIF(TRIM(car.tire_specification), ''), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        FROM car CROSS JOIN ({positions}) AS p
         """
     )
 
