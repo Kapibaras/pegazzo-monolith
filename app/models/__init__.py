@@ -1,6 +1,7 @@
 from .balance import Transaction
 from .car import Associate, Car, Insurance, OwnerAssociate, associate_car, car_document_table
 from .car_model import CarModel
+from .car_tire import CarTire
 from .contract import Contract
 from .document import Document
 from .document_analysis import DocumentAnalysis
@@ -25,6 +26,7 @@ __all__ = [
     "Associate",
     "Car",
     "CarModel",
+    "CarTire",
     "Contract",
     "Document",
     "DocumentAnalysis",
