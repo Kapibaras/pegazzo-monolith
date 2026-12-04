@@ -17,22 +17,18 @@ BASE_PAYLOAD = {
     "make": "Toyota",
     "model": "Corolla",
     "year": "2022",
-    "color": "White",
+    "color": "Blanco",
     "vin": "1HGBH41JXMN109186",
     "plate": "ABC-1234",
     "bodyType": "Sedan",
     "engineType": "Gasoline",
-    "transmission": "Automatic",
+    "transmission": "TA",
     "engineSerialNumber": "ENG123456",
     "odometer": 0,
     "doorsNumber": 4,
     "passengersNumber": 5,
-    "tireSpecification": "195/65R15",
-    "unitValue": 250000.00,
     "unitBillingValue": 240000.00,
     "billNumber": "BILL-001",
-    "publicVehicleRegistry": "REG-001",
-    "altaPublicVehicleRegistry": _future_date(30),
     "batteryModel": "BattX",
     "batterySerialNumber": "BATT123",
     "batteryDate": _future_date(30),
@@ -62,13 +58,13 @@ class TestCarRouter:
         assert data["make"] == "Toyota"
         assert data["vin"] == "1HGBH41JXMN109186"
         assert data["plate"] == "ABC-1234"
-        assert data["status"] == "INACTIVE"
+        assert data["status"] == "AVAILABLE"
 
     def test_create_car_ignores_client_status(self, authorized_client):
-        response = authorized_client.post("/pegazzo/management/cars", json={**BASE_PAYLOAD, "status": "ACTIVE"})
+        response = authorized_client.post("/pegazzo/management/cars", json={**BASE_PAYLOAD, "status": "RENTED"})
 
         assert response.status_code == 201
-        assert response.json()["status"] == "INACTIVE"
+        assert response.json()["status"] == "AVAILABLE"
 
     def test_create_car_with_associate(self, authorized_client):
         payload = {**BASE_PAYLOAD, "associateId": 1}
@@ -165,9 +161,9 @@ class TestCarRouter:
         assert car["make"] == "Toyota"
         assert car["model"] == "Corolla"
         assert car["plate"] == "ABC-1234"
-        assert car["status"] == "INACTIVE"
+        assert car["status"] == "AVAILABLE"
         assert car["year"] == "2022"
-        assert car["color"] == "White"
+        assert car["color"] == "Blanco"
         assert "agencyImage" in car
 
     def test_list_cars_pagination(self, authorized_client):
@@ -192,18 +188,16 @@ class TestCarRouter:
 
     def test_list_cars_filter_by_status(self, authorized_client):
         authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
-        authorized_client.patch("/pegazzo/management/cars/CAR-001/status", json={"status": "ACTIVE"})
+        authorized_client.patch("/pegazzo/management/cars/CAR-001/status", json={"status": "RENTED"})
         payload2 = {**BASE_PAYLOAD, "id": "CAR-002", "vin": "VIN00000000000002", "plate": "PLT-002"}
         authorized_client.post("/pegazzo/management/cars", json=payload2)
 
-        response = authorized_client.get("/pegazzo/management/cars?status=ACTIVE")
+        response = authorized_client.get("/pegazzo/management/cars?status=RENTED")
         assert response.status_code == 200
-        cars = response.json()["cars"]
-        assert all(c["status"] == "ACTIVE" for c in cars)
+        assert [c["id"] for c in response.json()["cars"]] == ["CAR-001"]
 
-        response2 = authorized_client.get("/pegazzo/management/cars?status=INACTIVE")
-        cars2 = response2.json()["cars"]
-        assert all(c["status"] == "INACTIVE" for c in cars2)
+        response2 = authorized_client.get("/pegazzo/management/cars?status=AVAILABLE")
+        assert [c["id"] for c in response2.json()["cars"]] == ["CAR-002"]
 
     def test_list_cars_search_by_plate_not_matched(self, authorized_client):
         """Plate is no longer a search field — searching by plate returns no results."""
@@ -228,7 +222,7 @@ class TestCarRouter:
         assert response.json()["cars"] == []
 
     def _create_cars_with_associate(self, client):
-        for i, status in enumerate(["ACTIVE", "INACTIVE", "ACTIVE"]):
+        for i, status in enumerate(["RENTED", "AVAILABLE", "RENTED"]):
             payload = {**BASE_PAYLOAD, "id": f"CAR-00{i + 1}", "vin": f"VIN0000000000000{i}", "plate": f"PLATE-00{i}"}
             client.post("/pegazzo/management/cars", json=payload)
             car = client.car_repo.get_by_id(f"CAR-00{i + 1}")
@@ -247,7 +241,7 @@ class TestCarRouter:
     def test_list_cars_filter_by_associate_and_status(self, authorized_client):
         self._create_cars_with_associate(authorized_client)
 
-        response = authorized_client.get("/pegazzo/management/cars?associateId=1&status=ACTIVE")
+        response = authorized_client.get("/pegazzo/management/cars?associateId=1&status=RENTED")
         assert [c["id"] for c in response.json()["cars"]] == ["CAR-001"]
 
     def test_list_cars_filter_by_associate_and_search(self, authorized_client):
@@ -285,6 +279,7 @@ class TestCarRouter:
         """Active cars are returned by default; archived cars are hidden."""
         authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
         car = authorized_client.car_repo.get_by_id("CAR-001")
+        car.status = "ARCHIVED"
         car.archived_at = datetime.now(UTC)
 
         response = authorized_client.get("/pegazzo/management/cars")
@@ -294,6 +289,7 @@ class TestCarRouter:
         """Archived cars are returned when archived=true."""
         authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
         car = authorized_client.car_repo.get_by_id("CAR-001")
+        car.status = "ARCHIVED"
         car.archived_at = datetime.now(UTC)
 
         response = authorized_client.get("/pegazzo/management/cars?archived=true")

@@ -8,6 +8,7 @@ from app.enum.crm import CarSortBy, CarStatus
 from app.errors.database import DBOperationError
 from app.models.balance import Transaction
 from app.models.car import Associate, Car, Insurance, OwnerAssociate, associate_car, car_document_table
+from app.models.car_tire import CarTire
 from app.models.contract import Contract
 from app.models.document import Document
 from app.models.driver import driver_document_table, guarantor_document_table, reference_document_table
@@ -85,11 +86,6 @@ class CarRepository(DBRepository):
 
         return car
 
-    def set_archived(self, car: Car, archived_at: datetime | None) -> Car:
-        """Set (archive) or clear (unarchive) the archived_at marker of a car."""
-        car.archived_at = archived_at
-        return self.update_car(car)
-
     def has_history(self, car_id: str) -> bool:
         """Return True if the car is referenced by any contract, transaction, event or incidence."""
         return any(
@@ -151,7 +147,7 @@ class CarRepository(DBRepository):
     def _base_query(self, status: CarStatus | None, archived: bool, associate_id: int | None):
         """Build a base query with archive, status and associate filters applied (soft-deleted cars are always hidden)."""
         query = self.db.query(Car).filter(Car.deleted_at.is_(None))
-        query = query.filter(Car.archived_at.isnot(None)) if archived else query.filter(Car.archived_at.is_(None))
+        query = query.filter(Car.status == CarStatus.ARCHIVED) if archived else query.filter(Car.status != CarStatus.ARCHIVED)
         if status:
             query = query.filter(Car.status == status)
         if associate_id is not None:
@@ -238,6 +234,10 @@ class CarRepository(DBRepository):
             .filter(car_document_table.c.car_id == car_id)
             .all()
         )
+
+    def get_car_tires(self, car_id: str) -> list[CarTire]:
+        """Retrieve the tires of a car ordered by position (FL, FR, RL, RR)."""
+        return self.db.query(CarTire).filter(CarTire.car_id == car_id).order_by(CarTire.position).all()
 
     def is_us_owner(self, associate_id: int) -> bool:
         """Return True if the associate is registered in the owner_associate table."""

@@ -6,15 +6,17 @@ Usage:
     python -m scripts.seeds.cars contract   # Car with active contract -> archive blocked (400)
 
 Run `pipenv run seeders` first (needs the base associates). The script is idempotent:
-existing cars (same id) are re-armed (archived/deleted markers cleared, status ACTIVE) so tests can be repeated.
+existing cars (same id) are re-armed (archived/deleted markers cleared, status AVAILABLE) so tests can be repeated.
 """
 
 import sys
 from datetime import UTC, datetime, timedelta
 
 from app.database.session import SessionLocal
+from app.enum.crm import CarStatus, CarTransmission, TirePosition
 from app.models.balance import Transaction
 from app.models.car import Associate, Car, Insurance
+from app.models.car_tire import CarTire
 from app.models.contract import Contract
 from app.models.driver import Driver
 from app.utils.reference import PAYMENT_MAP, TYPE_MAP, calculate_mod11
@@ -52,28 +54,25 @@ def _build_car(spec: dict, insurance: Insurance, associate: Associate) -> Car:
     now = datetime.now(UTC)
     car = Car(
         id=spec["id"],
-        status="ACTIVE",
+        status=CarStatus.AVAILABLE,
         make="Mazda",
         model="3",
         year="2024",
         color="Rojo",
+        agency_color="Rojo Cristal",
         body_type="Sedan",
         engine_type="Gasolina",
-        transmission="AT",
+        transmission=CarTransmission.TA,
         vin=spec["vin"],
         engine_serial_number="ENG-DEMO-0001",
         plate=spec["plate"],
         odometer=15000,
         doors_number=4,
         passengers_number=5,
-        unit_value=350000,
         unit_billing_value=350000,
         bill_number="BILL-DEMO-001",
-        public_vehicle_registry="REG-DEMO-001",
-        alta_public_vehicle_registry=now,
-        tire_specification="205/55R16",
         features={},
-        details={},
+        details={"notes": "Demo car for manual tests"},
         legal_owner_name="Gaby",
         legal_owner_surnames="Flores",
         battery_model="BAT-DEMO",
@@ -86,6 +85,9 @@ def _build_car(spec: dict, insurance: Insurance, associate: Associate) -> Car:
         is_financed_liquidated=True,
     )
     car.associate.append(associate)
+    car.tires = [
+        CarTire(position=position, brand="Michelin", mileage_km=15000, specification="205/55 R16") for position in TirePosition
+    ]
     return car
 
 
@@ -164,7 +166,7 @@ def seed_cars(scenario: str) -> None:
             if existing:
                 existing.archived_at = None
                 existing.deleted_at = None
-                existing.status = "ACTIVE"
+                existing.status = CarStatus.AVAILABLE
                 skipped.append(spec)
                 continue
             db.add(_build_car(spec, insurance, associate))
