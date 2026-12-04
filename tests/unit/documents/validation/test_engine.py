@@ -89,6 +89,9 @@ TAX_STATUS_CERTIFICATE = {
     "document_type": "CONSTANCIA DE SITUACION FISCAL",
     "rfc": "GODE561231GR8",
     "full_name": "GABRIELA FLORES RUIZ",
+    "given_name": "GABRIELA",
+    "first_surname": "FLORES",
+    "second_surname": "RUIZ",
     "tax_regime": "SUELDOS Y SALARIOS",
     "postal_code": "64000",
     "issue_date": "05/01/2025",
@@ -176,7 +179,7 @@ class TestMissingAndUnreadable:
 
         assert result.fields["curp"].to_dict() == {"value": None, "check": "fail", "reason": "unreadable"}
 
-    @pytest.mark.parametrize("name", ["curp", "clave_elector"])
+    @pytest.mark.parametrize("name", ["curp", "given_name", "clave_elector"])
     def test_absent_key_or_expected_field_is_missing_even_if_not_flagged(self, name):
         result = validate_level1(_extraction({**INE, name: None}, "ine"), "ine")
 

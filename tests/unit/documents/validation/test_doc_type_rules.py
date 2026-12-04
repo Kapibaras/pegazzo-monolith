@@ -4,6 +4,8 @@ import pytest
 
 from app.documents.registry import get_all_specs, get_doc_type_spec
 from app.documents.validation.consistency import CHECKS
+from app.documents.validation.cross_checks import COMPARISONS
+from app.documents.validation.mapping import TRANSFORMS, mapping_sources
 from app.documents.validation.rules import get_validator
 
 SPECS = get_all_specs()
@@ -17,7 +19,7 @@ class TestValidationBlock:
         spec = SPECS[name]
 
         assert "validators" not in spec
-        assert set(spec["validation"]) == {"key_fields", "rules", "consistency"}
+        assert set(spec["validation"]) == {"key_fields", "rules", "consistency", "cross_checks"}
 
     def test_key_fields_and_rules_reference_fields_of_the_type(self, name):
         validation, fields = SPECS[name]["validation"], set(SPECS[name].get("fields", {}))
@@ -39,16 +41,36 @@ class TestValidationBlock:
             assert set(entry["fields"]) <= fields
             assert len(entry["fields"]) == len(inspect.signature(check).parameters)
 
+    def test_cross_checks_compare_fields_with_other_types_or_the_entity(self, name):
+        fields = set(SPECS[name].get("fields", {}))
+        for entry in SPECS[name]["validation"]["cross_checks"]:
+            assert entry["field"] in fields
+            assert entry["compare"] in COMPARISONS
+            assert entry.get("siblings") or entry.get("entity")
+            for doc_type in entry.get("siblings", {}):
+                assert doc_type in SPECS
+
+    def test_form_mapping_reads_fields_of_the_type_for_allowed_entities(self, name):
+        spec = SPECS[name]
+        fields = set(spec.get("fields", {}))
+        for entity_type, mapping in spec["form_mapping"].items():
+            assert entity_type in spec["allowed_entity_types"] or (name, entity_type) == ("ine", "associate")
+            for source in mapping.values():
+                sources, transform = mapping_sources(source)
+
+                assert set(sources) <= fields
+                assert transform is None or transform in TRANSFORMS
+
 
 @pytest.mark.parametrize(
     ("name", "key_fields"),
     [
         ("circulation_card", ["plate", "vin", "brand", "model_line", "year"]),
-        ("ine", ["curp", "full_name", "expiry_year"]),
+        ("ine", ["curp", "given_name", "first_surname", "expiry_year"]),
         ("invoice", ["vin", "invoice_number"]),
         ("invoice_letter", ["financier", "contract_number", "vin"]),
         ("insurance_policy", ["insurer", "policy_number", "coverage_start", "coverage_end", "vin"]),
-        ("tax_status_certificate", ["rfc", "full_name"]),
+        ("tax_status_certificate", ["rfc", "given_name", "first_surname"]),
         ("credit_contract", []),
         ("driver_license", []),
         ("proof_of_address", []),
