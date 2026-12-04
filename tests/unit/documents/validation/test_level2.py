@@ -1,0 +1,310 @@
+from app.documents.extraction.base import ExtractionResult
+from app.documents.validation import FieldResult, Level1Result, validate_level1, validate_level2
+from app.enum.document import ExpirySource, FieldCheck, RejectionReason, ValidationReason, ValidationWarningCode
+
+VIN = "MR2BF8C30P0014382"
+CATALOG = [(1, "Quálitas"), (2, "AXA Seguros")]
+CIRCULATION_CARD = {
+    "document_type": "TARJETA DE CIRCULACION",
+    "owner_name": "FLORES RUIZ GABRIELA",
+    "owner_given_name": "GABRIELA",
+    "owner_surnames": "FLORES RUIZ",
+    "plate": "SMU-123-A",
+    "vin": VIN,
+    "engine_number": "2NR1234567",
+    "brand": "TOYOTA",
+    "model_line": "YARIS",
+    "year": "2023",
+    "fuel": "GASOLINA",
+    "use": "PARTICULAR",
+    "passengers": "5",
+    "issue_date": "15/03/2024",
+    "validity": "15/03/2027",
+    "issuing_office": "MONTERREY",
+    "state": "NUEVO LEON",
+}
+INSURANCE_POLICY = {
+    "document_type": "POLIZA DE SEGURO DE AUTOMOVILES",
+    "insurer": "QUALITAS COMPAÑIA DE SEGUROS, S.A. DE C.V.",
+    "policy_number": "EM 44238637",
+    "coverage_start": "01/03/2024",
+    "coverage_end": "01/03/2025",
+    "issue_date": "28/02/2024",
+    "insured_name": "GABRIELA FLORES RUIZ",
+    "rfc": "GODE561231GR8",
+    "brand": "TOYOTA",
+    "model_year": "2023",
+    "vin": VIN,
+    "engine_number": "2NR1234567",
+    "plates": "SMU123A",
+    "total_premium": "12,296.00",
+}
+INE = {
+    "document_type": "CREDENCIAL PARA VOTAR",
+    "full_name": "HERNANDEZ GARCIA GLORIA",
+    "first_surname": "HERNANDEZ",
+    "second_surname": "GARCIA",
+    "given_name": "GLORIA",
+    "curp": "HEGG560427MVZRRL04",
+    "clave_elector": "HRGRGL56042730M800",
+    "date_of_birth": "27/04/1956",
+    "address": "C. JUAREZ 12",
+    "expiry_year": "2033",
+    "gender": "M",
+}
+
+TAX_STATUS_CERTIFICATE = {
+    "document_type": "CONSTANCIA DE SITUACION FISCAL",
+    "rfc": "HEGG560427AB3",
+    "curp": "HEGG560427MVZRRL04",
+    "full_name": "GLORIA HERNANDEZ GARCIA",
+    "given_name": "GLORIA",
+    "first_surname": "HERNANDEZ",
+    "second_surname": "GARCIA",
+    "tax_regime": "SUELDOS Y SALARIOS",
+    "postal_code": "91000",
+    "issue_date": "05/01/2025",
+}
+
+
+def _extraction(fields: dict, detected_type: str, *, expiry_source=ExpirySource.PRINTED, unreadable=()) -> ExtractionResult:
+    return ExtractionResult(
+        detected_type=detected_type,
+        issuing_state=None,
+        expiry_source=expiry_source,
+        fields=fields,
+        unreadable_fields=list(unreadable),
+        model_version="test",
+        input_tokens=0,
+        output_tokens=0,
+        estimated_cost=0.0,
+        duration_ms=0,
+        pages_sent=1,
+    )
+
+
+def _validate(fields: dict, declared_type: str, entity_type: str, *, detected_type: str | None = None, **kwargs):
+    extraction = _extraction(fields, detected_type or declared_type)
+    return validate_level2(
+        validate_level1(extraction, declared_type),
+        extraction,
+        declared_type,
+        entity_type=entity_type,
+        **kwargs,
+    )
+
+
+def _codes(result) -> list[tuple]:
+    return [(w.code, w.field, w.reason, w.source) for w in result.warnings]
+
+
+def _card_sibling() -> dict[str, Level1Result]:
+    return {"circulation_card": validate_level1(_extraction(CIRCULATION_CARD, "circulation_card"), "circulation_card")}
+
+
+class TestCirculationCard:
+    """A complete card fills the vehicle form."""
+
+    def test_full_vehicle_prefill(self):
+        result = _validate(CIRCULATION_CARD, "circulation_card", "car")
+
+        assert result.acceptable
+        assert result.prefill == {
+            "plate": "SMU123A",
+            "vin": VIN,
+            "engine_serial_number": "2NR1234567",
+            "make": "TOYOTA",
+            "model": "YARIS",
+            "year": "2023",
+            "passengers_number": "5",
+            "legal_owner_name": "GABRIELA",
+            "legal_owner_surnames": "FLORES RUIZ",
+        }
+        assert result.expiry_date == "2027-03-15"
+        assert result.warnings == []
+
+    def test_vin_check_digit_is_acceptable_prefilled_and_warned(self):
+        result = _validate({**CIRCULATION_CARD, "vin": "MR2BF8C30P0014362"}, "circulation_card", "car")
+
+        assert result.acceptable
+        assert result.prefill["vin"] == "MR2BF8C30P0014362"
+        assert _codes(result) == [(ValidationWarningCode.FIELD_FAILED, "vin", ValidationReason.VIN_CHECK_DIGIT, None)]
+
+    def test_failed_non_key_field_is_a_warning(self):
+        result = _validate({**CIRCULATION_CARD, "registration_number": "19"}, "circulation_card", "car")
+
+        assert result.acceptable
+        assert _codes(result) == [(ValidationWarningCode.FIELD_FAILED, "registration_number", ValidationReason.FORMAT, None)]
+
+    def test_validity_word_has_no_expiry_date(self):
+        assert _validate({**CIRCULATION_CARD, "validity": "CONDICIONADA"}, "circulation_card", "car").expiry_date is None
+
+
+class TestRejections:
+    """Documents that are not acceptable get the 422 reason and no prefill."""
+
+    def test_type_mismatch(self):
+        result = _validate(INE, "circulation_card", "car", detected_type="ine")
+
+        assert not result.acceptable
+        assert result.rejection_reason is RejectionReason.WRONG_DOCUMENT
+        assert result.prefill == {}
+
+    def test_missing_key_field(self):
+        result = _validate({**CIRCULATION_CARD, "plate": None}, "circulation_card", "car")
+
+        assert not result.acceptable
+        assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
+        assert result.rejected_fields == ["plate"]
+        assert result.prefill == {}
+
+    def test_failed_key_field(self):
+        result = _validate({**CIRCULATION_CARD, "year": "2033"}, "circulation_card", "car")
+
+        assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
+        assert result.rejected_fields == ["year"]
+        assert ValidationWarningCode.FIELD_FAILED not in [w.code for w in result.warnings]
+
+
+class TestPolicyCrossChecks:
+    """A policy against the circulation card of the same registration."""
+
+    def test_slight_vin_difference_is_pass_with_warning(self):
+        result = _validate(
+            {**INSURANCE_POLICY, "vin": "MR2BF8C30P00A4382"},
+            "insurance_policy",
+            "car",
+            siblings=_card_sibling(),
+            insurer_catalog=CATALOG,
+        )
+
+        assert result.acceptable
+        assert result.fields["vin"].check is FieldCheck.PASS
+        assert (ValidationWarningCode.CROSS_CHECK_DIFFERENCE, "vin", None, "circulation_card") in _codes(result)
+
+    def test_clear_vin_difference_is_a_conflict(self):
+        result = _validate(
+            {**INSURANCE_POLICY, "vin": "3N1AB7AP5KY123456"},
+            "insurance_policy",
+            "car",
+            siblings=_card_sibling(),
+            insurer_catalog=CATALOG,
+        )
+
+        assert result.acceptable
+        assert result.fields["vin"].to_dict()["check"] == "conflict"
+        assert result.fields["vin"].reference_value == VIN
+        assert (ValidationWarningCode.CROSS_CHECK_CONFLICT, "vin", None, "circulation_card") in _codes(result)
+
+    def test_insurer_matched_in_the_catalog(self):
+        result = _validate(INSURANCE_POLICY, "insurance_policy", "car", siblings=_card_sibling(), insurer_catalog=CATALOG)
+
+        assert result.prefill == {
+            "insurance_provider_id": 1,
+            "policy_number": "EM 44238637",
+            "start_date": "2024-03-01",
+            "expiration_date": "2025-03-01",
+        }
+        assert result.expiry_date == "2025-03-01"
+        assert result.warnings == []
+
+    def test_insurer_not_in_catalog(self):
+        result = _validate({**INSURANCE_POLICY, "insurer": "HDI SEGUROS"}, "insurance_policy", "car", insurer_catalog=CATALOG)
+
+        assert result.acceptable
+        assert "insurance_provider_id" not in result.prefill
+        assert _codes(result) == [(ValidationWarningCode.INSURER_NOT_IN_CATALOG, "insurer", None, None)]
+
+
+class TestIneAndLicence:
+    """Name of the INE against a licence-like sibling and the driver."""
+
+    def _licence(self, full_name: str) -> dict[str, Level1Result]:
+        return {"driver_license": Level1Result({"full_name": FieldResult(full_name, FieldCheck.UNVERIFIED)}, [])}
+
+    def test_same_name_in_another_order(self):
+        result = _validate(INE, "ine", "driver", siblings=self._licence("Gloria Hernández García"))
+
+        assert result.acceptable
+        assert result.prefill == {
+            "name": "GLORIA",
+            "surnames": "HERNANDEZ GARCIA",
+            "identification_number": "HEGG560427MVZRRL04",
+        }
+        assert result.expiry_date == "2033-12-31"
+        assert result.warnings == []
+
+    def test_different_name_is_a_conflict(self):
+        result = _validate(INE, "ine", "driver", siblings=self._licence("GABRIELA FLORES RUIZ"))
+
+        assert result.fields["full_name"].check is FieldCheck.CONFLICT
+        assert result.fields["full_name"].reference_value == "GABRIELA FLORES RUIZ"
+        assert result.prefill["name"] == "GLORIA"
+
+    def test_against_the_existing_driver(self):
+        result = _validate(INE, "ine", "driver", entity={"name": "Gloria", "surnames": "Hernandes Garcia"})
+
+        assert _codes(result) == [(ValidationWarningCode.CROSS_CHECK_DIFFERENCE, "full_name", None, "entity")]
+
+    def test_inconsistent_birth_date_is_a_document_warning(self):
+        result = _validate({**INE, "date_of_birth": "27/04/1957"}, "ine", "driver")
+
+        assert result.acceptable
+        assert _codes(result) == [
+            (ValidationWarningCode.INCONSISTENT_DOCUMENT, None, ValidationReason.INCONSISTENT_BIRTH_DATE, None),
+        ]
+
+    def test_missing_split_name_rejects_the_ine(self):
+        result = _validate({**INE, "given_name": None}, "ine", "driver")
+
+        assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
+        assert result.rejected_fields == ["given_name"]
+
+
+class TestTaxStatusCertificate:
+    """CSF of an associate against the INE."""
+
+    def test_curp_and_birth_date_against_the_ine(self):
+        siblings = {"ine": validate_level1(_extraction({**INE, "date_of_birth": "27/04/1957"}, "ine"), "ine")}
+
+        result = _validate(TAX_STATUS_CERTIFICATE, "tax_status_certificate", "associate", siblings=siblings)
+
+        assert result.fields["curp"].check is FieldCheck.CONFLICT
+        assert result.fields["curp"].reference_value == "1957-04-27"
+        assert result.prefill["curp"] == "HEGG560427MVZRRL04"
+
+
+class TestContract:
+    """Serializable output for the analysis endpoint."""
+
+    def test_to_dict(self):
+        result = _validate({**CIRCULATION_CARD, "vin": "MR2BF8C30P0014362", "rfc": "CLV060210214"}, "circulation_card", "car")
+
+        data = result.to_dict()
+
+        assert set(data) == {
+            "fields",
+            "prefill",
+            "warnings",
+            "expiry_date",
+            "acceptable",
+            "rejection_reason",
+            "rejected_fields",
+        }
+        assert data["fields"]["rfc"] == {"value": "CLV0602102I4", "check": "corrected", "raw_value": "CLV060210214"}
+        assert data["warnings"] == [{"code": "field_failed", "field": "vin", "reason": "vin_check_digit"}]
+        assert data["acceptable"] is True
+        assert data["rejection_reason"] is None
+        assert data["rejected_fields"] == []
+
+    def test_to_dict_of_a_cross_check_warning(self):
+        data = _validate(INE, "ine", "driver", entity={"name": "Gloria", "surnames": "Hernandes Garcia"}).to_dict()
+
+        assert data["warnings"] == [{"code": "cross_check_difference", "field": "full_name", "source": "entity"}]
+
+    def test_to_dict_of_a_rejection(self):
+        data = _validate(INE, "circulation_card", "car", detected_type="ine").to_dict()
+
+        assert data["acceptable"] is False
+        assert data["rejection_reason"] == "wrong_document"
+        assert data["prefill"] == {}
