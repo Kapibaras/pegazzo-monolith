@@ -56,19 +56,75 @@
     "section",
     "id_number"
   ],
-  "validators": {
-    "curp": {
-      "regex": "[A-Z]{4}\\d{6}[HMX][A-Z]{2}[A-Z]{3}[A-Z0-9]\\d",
-      "description": "CURP de 18 caracteres"
+  "validation": {
+    "key_fields": [
+      "curp",
+      "full_name",
+      "expiry_year"
+    ],
+    "rules": {
+      "curp": [
+        "curp"
+      ],
+      "clave_elector": [
+        "regex:[A-Z]{6}\\d{8}[HM]\\d{3}"
+      ],
+      "date_of_birth": [
+        "date"
+      ],
+      "expiry_year": [
+        "expiry_year"
+      ],
+      "issue_year": [
+        "year"
+      ],
+      "gender": [
+        "sex"
+      ],
+      "postal_code": [
+        "postal_code"
+      ],
+      "id_number": [
+        "regex:IDMEX\\d{10}"
+      ]
     },
-    "clave_elector": {
-      "regex": "[A-Z]{6}\\d{8}[HM]\\d{3}",
-      "description": "clave de elector de 18 caracteres"
-    },
-    "id_number": {
-      "regex": "IDMEX\\d{10}",
-      "description": "IDMEX seguido de 10 d\u00edgitos"
-    }
+    "consistency": [
+      {
+        "check": "curp_birth_date",
+        "fields": [
+          "curp",
+          "date_of_birth"
+        ]
+      },
+      {
+        "check": "curp_sex",
+        "fields": [
+          "curp",
+          "gender"
+        ]
+      },
+      {
+        "check": "elector_key_birth_date",
+        "fields": [
+          "clave_elector",
+          "date_of_birth"
+        ]
+      },
+      {
+        "check": "elector_key_sex",
+        "fields": [
+          "clave_elector",
+          "gender"
+        ]
+      },
+      {
+        "check": "dates_in_order",
+        "fields": [
+          "issue_year",
+          "expiry_year"
+        ]
+      }
+    ]
   },
   "acceptance": {
     "min_expected_filled": 1.0,
