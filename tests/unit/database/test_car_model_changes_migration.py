@@ -1,11 +1,10 @@
-import importlib.util
+import importlib.util  # noqa: I001, RUF100
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
-
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from sqlalchemy import create_engine, inspect, text
 
 _MIGRATION_PATH = Path(__file__).parents[3] / "alembic" / "versions" / "f2c6a9d4e8b1_car_model_changes_pgz_178.py"
 
