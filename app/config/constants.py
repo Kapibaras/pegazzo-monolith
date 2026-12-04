@@ -23,6 +23,14 @@ class ExtractionConfig:
     SUPPORTED_MIME_TYPES = frozenset({"application/pdf", "image/jpeg", "image/png", "image/webp"})
 
 
+class ValidationConfig:
+    """Level-2 cross-check tolerances, to calibrate with the differences between extracted and saved values."""
+
+    LONG_FIELD_MIN_LENGTH = 10
+    LONG_FIELD_MIN_RATIO = 0.9
+    SHORT_FIELD_MAX_DIFF = 1
+
+
 class GuarantorConfig:
     """Guarantor-related configuration constants."""
 

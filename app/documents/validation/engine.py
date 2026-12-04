@@ -15,20 +15,23 @@ _TRUSTED_CHECKS = frozenset({FieldCheck.PASS, FieldCheck.CORRECTED})
 
 @dataclass(frozen=True)
 class FieldResult:
-    """Level-1 result of one field: normalized value, check, value as read when it changed, and reason."""
+    """Result of one field: normalized value, check, value as read when it changed, reason and cross-check reference."""
 
     value: str | None
     check: FieldCheck
     raw_value: str | None = None
     reason: ValidationReason | None = None
+    reference_value: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        """Serializable form; `raw_value` and `reason` are present only when set."""
+        """Serializable form; `raw_value`, `reason` and `reference_value` are present only when set."""
         data: dict[str, Any] = {"value": self.value, "check": self.check.value}
         if self.raw_value is not None:
             data["raw_value"] = self.raw_value
         if self.reason is not None:
             data["reason"] = self.reason.value
+        if self.reference_value is not None:
+            data["reference_value"] = self.reference_value
         return data
 
 
