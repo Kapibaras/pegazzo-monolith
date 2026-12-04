@@ -300,7 +300,7 @@ Set per type with `default_pages` in its JSON definition: `"all"` or `{"first": 
 1. Add the value to `DocumentType` (`app/enum/document.py`). The column is a `String(40)`, so no migration is needed.
 2. Create `app/documents/doc_types/<type>.json`; the registry loads it at import time and fails if the name is not a `DocumentType`:
    - `name`, `label_es`, `allowed_entity_types`, `has_expiry`, `ai_analyzable` (and `max_files` if it has several parts).
-   - For extraction: `document_label` (English description for the prompt), `expected_doc_type` (words of the printed title), `expiry_field` (field holding the expiry, or `null`), `default_pages` (optional), `fields` (name → generic description), `expected_fields` / `optional_fields`, `validation` (see [Document validation, level 1](#-document-validation-level-1)), `acceptance` and `extra_instructions` (type-specific hints, kept generic).
+   - For extraction: `document_label` (English description for the prompt), `expected_doc_type` (words of the printed title), `expiry_field` (field holding the expiry, or `null`), `default_pages` (optional), `fields` (name → generic description), `expected_fields` / `optional_fields`, `validation` (see [Document validation, level 1](#-document-validation-level-1)), `form_mapping` (see [level 2](#-document-validation-level-2)), `acceptance` and `extra_instructions` (type-specific hints, kept generic).
 3. If it can be uploaded in a registration flow, add it to `_REGISTRATION_CANDIDATES` in `app/documents/registry.py`.
 4. Add it to the tests of `tests/unit/documents/` (registry, prompt, page strategy).
 
@@ -344,11 +344,11 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 | Type | Key fields | Rules (field: validators) | Consistency |
 |---|---|---|---|
 | `circulation_card` | `plate`, `vin`, `brand`, `model_line`, `year` | `rfc`: `rfc`<br>`plate`: `plate`<br>`vin`: `vin`<br>`year`: `year`<br>`issue_date`: `date`<br>`validity`: `date`<br>`registration_number`: `regex:\d{10}`<br>`card_number`: `regex:\d{10,11}` | `dates_in_order` (issue_date, validity) |
-| `ine` | `curp`, `full_name`, `expiry_year` | `curp`: `curp`<br>`clave_elector`: `regex:[A-Z]{6}\d{8}[HM]\d{3}`<br>`date_of_birth`: `date`<br>`expiry_year`: `expiry_year`<br>`issue_year`: `year`<br>`gender`: `sex`<br>`postal_code`: `postal_code`<br>`id_number`: `regex:IDMEX\d{10}` | `curp_birth_date` (curp, date_of_birth)<br>`curp_sex` (curp, gender)<br>`elector_key_birth_date` (clave_elector, date_of_birth)<br>`elector_key_sex` (clave_elector, gender)<br>`dates_in_order` (issue_year, expiry_year) |
+| `ine` | `curp`, `given_name`, `first_surname`, `expiry_year` | `curp`: `curp`<br>`clave_elector`: `regex:[A-Z]{6}\d{8}[HM]\d{3}`<br>`date_of_birth`: `date`<br>`expiry_year`: `expiry_year`<br>`issue_year`: `year`<br>`gender`: `sex`<br>`postal_code`: `postal_code`<br>`id_number`: `regex:IDMEX\d{10}` | `curp_birth_date` (curp, date_of_birth)<br>`curp_sex` (curp, gender)<br>`elector_key_birth_date` (clave_elector, date_of_birth)<br>`elector_key_sex` (clave_elector, gender)<br>`dates_in_order` (issue_year, expiry_year) |
 | `invoice` | `vin`, `invoice_number` | `folio_fiscal`: `regex:[0-9A-F]{32}`<br>`issue_date`: `date`<br>`issuer_rfc`: `rfc`<br>`customer_rfc`: `rfc`<br>`model_year`: `year`<br>`vin`: `vin`<br>`subtotal`: `amount`<br>`iva`: `amount`<br>`total`: `amount` | `amounts_sum` (subtotal, iva, total) |
 | `invoice_letter` | `financier`, `contract_number`, `vin` | `vin`: `vin`<br>`letter_date`: `date`<br>`amount`: `amount`<br>`model_year`: `year` | - |
 | `insurance_policy` | `insurer`, `policy_number`, `coverage_start`, `coverage_end`, `vin` | `policy_number`: `non_empty`<br>`coverage_start`: `date`<br>`coverage_end`: `date`<br>`issue_date`: `date`<br>`rfc`: `rfc`<br>`postal_code`: `postal_code`<br>`model_year`: `year`<br>`vin`: `vin`<br>`net_premium`: `amount`<br>`policy_fee`: `amount`<br>`iva`: `amount`<br>`total_premium`: `amount` | `dates_in_order` (coverage_start, coverage_end) |
-| `tax_status_certificate` | `rfc`, `full_name` | `rfc`: `rfc`<br>`curp`: `curp`<br>`postal_code`: `postal_code`<br>`issue_date`: `date` | - |
+| `tax_status_certificate` | `rfc`, `given_name`, `first_surname` | `rfc`: `rfc`<br>`curp`: `curp`<br>`postal_code`: `postal_code`<br>`issue_date`: `date` | - |
 | `credit_contract` | none yet | `quote_date`: `date`<br>`vehicle_year`: `year`<br>`vehicle_price`: `amount`<br>`down_payment`: `amount`<br>`amount_financed`: `amount`<br>`loan_term_months`: `regex:\d{1,3}`<br>`monthly_payment`: `amount` | - |
 
 `driver_license`, `proof_of_address` and `amortization_table` have no fields yet (PGZ-166); evidence-only types are not analyzed.
@@ -385,6 +385,92 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 1. Use an existing validator in the type's `validation.rules` (`"field": ["date"]`), or `regex:` for a simple pattern.
 2. For a new kind of value, add a function to `rules.py` that returns an `Outcome` (normalized value, check, reason) and register it in `VALIDATORS`; a new consistency check goes in `consistency.CHECKS`.
 3. `tests/unit/documents/validation/test_doc_type_rules.py` fails if a definition names an unknown validator, check or field.
+
+---
+
+## 🧭 Document validation, level 2
+
+`validate_level2(level1, extraction, declared_type, *, entity_type, siblings=None, entity=None, insurer_catalog=())` (`app/documents/validation/level2.py`) maps the level-1 result to the registration form of `entity_type`, cross-checks it and decides whether the document is acceptable. Pure code like level 1; the analysis endpoint (PGZ-124) provides the inputs and persists `to_dict()`:
+
+- `siblings`: level-1 results of the other documents of the same registration, keyed by document type.
+- `entity`: the form fields of the entity when it already exists (later sections).
+- `insurer_catalog`: `(id, name)` of the insurers.
+
+```json
+{
+  "fields": {
+    "vin": {"value": "3N1AB7AP5KY123456", "check": "conflict", "reference_value": "MR2BF8C30P0014382"},
+    "insurer": {"value": "QUALITAS COMPAÑIA DE SEGUROS, S.A. DE C.V.", "check": "unverified"}
+  },
+  "prefill": {"insurance_provider_id": 1, "policy_number": "EM 44238637", "start_date": "2024-03-01", "expiration_date": "2025-03-01"},
+  "warnings": [{"code": "cross_check_conflict", "field": "vin", "source": "circulation_card"}],
+  "expiry_date": "2025-03-01",
+  "acceptable": true,
+  "rejection_reason": null,
+  "rejected_fields": []
+}
+```
+
+`check` adds `conflict` to the level-1 values. `ai_sourced_form_fields(entity_type)` returns the mapped form fields (the fields only an `OWNER` can change, PGZ-184).
+
+### Form mapping
+
+Declared per type and entity in the `form_mapping` block of the doc type JSON (form field ← extracted field). It is the contract with the registration forms (PGZ-188, PGZ-191, PGZ-194): keep the form field names stable. Several sources are joined with one space; `title_words` trims, collapses spaces and capitalizes words; `insurer_catalog` matches the insurer name (accents, punctuation, `S.A. de C.V.`, `Seguros` ignored) against the catalog.
+
+| Type | Entity | Form field ← extracted field |
+|---|---|---|
+| `circulation_card` | `car` | `plate` ← `plate`<br>`vin` ← `vin`<br>`engine_serial_number` ← `engine_number`<br>`make` ← `brand`<br>`model` ← `model_line`<br>`year` ← `year`<br>`passengers_number` ← `passengers`<br>`legal_owner_name` ← `owner_given_name`<br>`legal_owner_surnames` ← `owner_surnames` |
+| `invoice` | `car` | `bill_number` ← `invoice_number`<br>`unit_billing_value` ← `total`<br>`agency_color` ← `color` (title_words) |
+| `invoice_letter` | `car` | `financing_agency` ← `financier`<br>`financing_contract_number` ← `contract_number` |
+| `insurance_policy` | `car` | `insurance_provider_id` ← `insurer` (insurer_catalog)<br>`policy_number` ← `policy_number`<br>`start_date` ← `coverage_start`<br>`expiration_date` ← `coverage_end` |
+| `credit_contract` | `car` | `financing_agency` ← `financier`<br>`financing_term_months` ← `loan_term_months` |
+| `ine` | `driver` | `name` ← `given_name`<br>`surnames` ← `first_surname` + `second_surname`<br>`identification_number` ← `curp` |
+| `ine` | `associate` | `name` ← `given_name`<br>`surnames` ← `first_surname` + `second_surname`<br>`curp` ← `curp`<br>`birth_date` ← `date_of_birth` |
+| `tax_status_certificate` | `associate` | `name` ← `given_name`<br>`surnames` ← `first_surname` + `second_surname`<br>`rfc` ← `rfc`<br>`curp` ← `curp` |
+
+`driver_license`, `proof_of_address` and `amortization_table` have no mapping until their fields are defined (PGZ-166). The address is never prefilled for associates.
+
+### Prefill rule
+
+`is_prefillable` (`mapping.py`): a field with a value is prefilled when it is `pass`, `corrected`, `unverified` or `conflict`, and when it failed only for a reason in `NON_BLOCKING_REASONS` (a VIN with a wrong check digit, with its warning). Any other `fail` is not prefilled and the field stays empty for manual entry. A form field built from several fields (surnames) is skipped when its first source is not prefillable or another source failed. A document that is not acceptable gets no prefill.
+
+### Acceptance rule
+
+Not acceptable (`422`) when:
+
+| `rejection_reason` | When |
+|---|---|
+| `wrong_document` | `detected_type` differs from the declared type |
+| `missing_key_fields` | a key field is missing or unreadable (`rejected_fields` also lists the failed ones) |
+| `validation_failed` | a key field failed for a reason outside `NON_BLOCKING_REASONS` |
+
+A `corrected` key field is acceptable. Non-key failures, `unverified` fields, consistency failures and cross-check conflicts are only warnings. The `acceptance` block of the definitions (spike quorum) is not part of the rule.
+
+### Cross-checks and tolerances
+
+Declared in `validation.cross_checks`. A clear difference turns the field into `conflict` with `reference_value`; a difference within tolerance keeps the check and adds a `cross_check_difference` warning. Only values that would be prefilled are compared.
+
+| Type | Field | Comparison | Reference |
+|---|---|---|---|
+| `invoice` | `vin` | `code` | `circulation_card.vin`, entity `vin` |
+| `invoice` | `engine_number` | `code` | `circulation_card.engine_number`, entity `engine_serial_number` |
+| `insurance_policy` | `vin` | `code` | `circulation_card.vin`, entity `vin` |
+| `insurance_policy` | `plates` | `code` | `circulation_card.plate`, entity `plate` |
+| `ine` | `full_name` | `name` | `driver_license.full_name`, entity `name` + `surnames` |
+| `tax_status_certificate` | `curp` | `code` | `ine.curp`, entity `curp` |
+| `tax_status_certificate` | `curp` | `curp_birth_date` | `ine.date_of_birth`, entity `birth_date` |
+
+- `code`: compact values. Fields of `ValidationConfig.LONG_FIELD_MIN_LENGTH` (10) or more characters are close with a matching ratio ≥ `LONG_FIELD_MIN_RATIO` (0.9); shorter fields are close with at most `SHORT_FIELD_MAX_DIFF` (1) edit, only if another key field of the document matches a reference exactly.
+- `name`: upper case, no accents or punctuation, any word order, `MA.` / `GPE.` / `FCO.` expanded; an initial (`J.`) matching a name is close; otherwise close with a ratio ≥ 0.9.
+- `curp_birth_date`: the birth date encoded in the CURP against an ISO date.
+
+### Expiry date
+
+For `has_expiry` types, the normalized value of `expiry_field` (`YYYY-MM-DD`; an INE `expiry_year` gives `YYYY-12-31`). `null` when the model reports `expiry_source = none`, the field failed, or it holds a word such as `CONDICIONADA` or `PERMANENTE`.
+
+### Warning codes
+
+`ValidationWarningCode` (`app/enum/document.py`): `field_failed` (with the level-1 `reason`), `inconsistent_document` (consistency `reason`), `cross_check_difference` and `cross_check_conflict` (with `source`: a document type or `entity`), `insurer_not_in_catalog`, `insurer_ambiguous`. The user-facing text is built by the frontend.
 
 ---
 
