@@ -2,7 +2,16 @@ from decimal import Decimal
 
 import pytest
 
-from app.documents.validation.normalizers import compact, normalize_amount, normalize_date, strip_accents, upper
+from app.documents.validation.normalizers import (
+    compact,
+    name_tokens,
+    normalize_amount,
+    normalize_date,
+    strip_accents,
+    title_words,
+    upper,
+    words,
+)
 
 
 class TestNormalizeDate:
@@ -89,3 +98,25 @@ class TestTextNormalizers:
 
     def test_strip_accents_keeps_enye(self):
         assert strip_accents("Café Ñandú") == "Cafe Ñandu"
+
+
+class TestNames:
+    """Words, person names and capitalized words."""
+
+    def test_words_drop_accents_and_punctuation(self):
+        assert words("Quálitas, S.A. de C.V.") == ["QUALITAS", "S", "A", "DE", "C", "V"]
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("Ma. José Peña", ["MARIA", "JOSE", "PEÑA"]),
+            ("GPE.  hernández", ["GUADALUPE", "HERNANDEZ"]),
+            ("Fco. J. López", ["FRANCISCO", "J", "LOPEZ"]),
+        ],
+    )
+    def test_name_tokens(self, value, expected):
+        assert name_tokens(value) == expected
+
+    @pytest.mark.parametrize(("value", "expected"), [("gris   plata", "Gris Plata"), (" BLANCO PERLA ", "Blanco Perla")])
+    def test_title_words(self, value, expected):
+        assert title_words(value) == expected
