@@ -35,7 +35,7 @@ class TestCompareCodes:
 
     @pytest.mark.parametrize(
         ("value", "expected"),
-        [("MR2BF8C30P0014362", Match.CLOSE), ("MR2BF8C30P0099999", Match.DIFFERENT)],
+        [("MR2BF8C30P0014362", Match.CLOSE), ("MR2BF8C30P0024362", Match.DIFFERENT), ("MR2BF8C30P0099999", Match.DIFFERENT)],
     )
     def test_long_field_by_matching_ratio(self, value, expected):
         assert compare_codes(value, VIN) is expected
@@ -162,6 +162,14 @@ class TestRunCrossChecks:
         fields, _ = run_cross_checks(POLICY_CHECKS, _policy(plates="SMU124A"), POLICY_KEY_FIELDS, _card(plate="SMU123A"), None)
 
         assert fields["plates"].check is FieldCheck.CONFLICT
+
+    def test_the_short_field_itself_does_not_count_as_the_other_exact_key_field(self):
+        checks = [{"field": "plate", "compare": "code", "siblings": {"circulation_card": "plate"}, "entity": "plate"}]
+        values = {"plate": FieldResult("SMU123A", FieldCheck.PASS)}
+
+        fields, _ = run_cross_checks(checks, values, ["plate"], _card(plate="SMU124A"), {"plate": "SMU123A"})
+
+        assert fields["plate"].check is FieldCheck.CONFLICT
 
     def test_first_conflicting_reference_is_kept(self):
         fields, findings = run_cross_checks(

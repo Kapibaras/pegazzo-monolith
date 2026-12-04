@@ -149,6 +149,7 @@ class TestRejections:
         assert not result.acceptable
         assert result.rejection_reason is RejectionReason.WRONG_DOCUMENT
         assert result.prefill == {}
+        assert ValidationReason.TYPE_MISMATCH not in [w.reason for w in result.warnings]
 
     def test_missing_key_field(self):
         result = _validate({**CIRCULATION_CARD, "plate": None}, "circulation_card", "car")

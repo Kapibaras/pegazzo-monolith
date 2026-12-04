@@ -240,6 +240,7 @@ class TestInsurerCatalog:
         ("printed", "expected"),
         [
             ("Quálitas", 1),
+            ("AXA", 2),
             ("QUALITAS COMPAÑIA DE SEGUROS, S.A. DE C.V.", 1),
             ("AXA SEGUROS, S.A. DE C.V.", 2),
             ("Chubb Seguros Mexico S.A.", 4),
