@@ -79,3 +79,32 @@ class AnalysisStatus(StrEnum):
     REJECTED = "rejected"
     FAILED = "failed"
     CONSUMED = "consumed"
+
+
+class FieldCheck(StrEnum):
+    """Result of the level-1 validation of one extracted field."""
+
+    PASS = "pass"
+    FAIL = "fail"
+    CORRECTED = "corrected"
+    UNVERIFIED = "unverified"
+
+
+class ValidationReason(StrEnum):
+    """Stable reason codes of the level-1 validation (field and document level)."""
+
+    FORMAT = "format"
+    LENGTH = "length"
+    OUT_OF_RANGE = "out_of_range"
+    CHECK_DIGIT = "check_digit"
+    VIN_CHECK_DIGIT = "vin_check_digit"
+    UNKNOWN_BANK = "unknown_bank"
+    UNREADABLE = "unreadable"
+    MISSING = "missing"
+    NOT_PRESENT = "not_present"
+    NON_DATE_VALUE = "non_date_value"
+    INCONSISTENT_BIRTH_DATE = "inconsistent_birth_date"
+    INCONSISTENT_SEX = "inconsistent_sex"
+    AMOUNTS_MISMATCH = "amounts_mismatch"
+    DATES_OUT_OF_ORDER = "dates_out_of_order"
+    TYPE_MISMATCH = "type_mismatch"
