@@ -1,0 +1,86 @@
+from dataclasses import dataclass
+from typing import Any
+
+from app.documents.extraction.base import ExtractionResult
+from app.documents.registry import get_doc_type_spec
+from app.documents.validation.consistency import run_consistency
+from app.documents.validation.rules import get_validator
+from app.enum.document import FieldCheck, ValidationReason
+
+NON_BLOCKING_REASONS = frozenset({ValidationReason.VIN_CHECK_DIGIT})
+
+_TRUSTED_CHECKS = frozenset({FieldCheck.PASS, FieldCheck.CORRECTED})
+
+
+@dataclass(frozen=True)
+class FieldResult:
+    """Level-1 result of one field: normalized value, check, value as read when it changed, and reason."""
+
+    value: str | None
+    check: FieldCheck
+    raw_value: str | None = None
+    reason: ValidationReason | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serializable form; `raw_value` and `reason` are present only when set."""
+        data: dict[str, Any] = {"value": self.value, "check": self.check.value}
+        if self.raw_value is not None:
+            data["raw_value"] = self.raw_value
+        if self.reason is not None:
+            data["reason"] = self.reason.value
+        return data
+
+
+@dataclass(frozen=True)
+class Level1Result:
+    """Level-1 validation of one extraction: every field of the type and the document-level reasons."""
+
+    fields: dict[str, FieldResult]
+    reasons: list[ValidationReason]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serializable form persisted by the analysis endpoint."""
+        return {
+            "fields": {name: result.to_dict() for name, result in self.fields.items()},
+            "reasons": [reason.value for reason in self.reasons],
+        }
+
+
+def _validate_value(raw: str, rules: list[str]) -> FieldResult:
+    value = " ".join(raw.split())
+    check = FieldCheck.PASS if rules else FieldCheck.UNVERIFIED
+    for name in rules:
+        outcome = get_validator(name)(value)
+        value = outcome.value
+        if outcome.check is FieldCheck.CORRECTED:
+            check = FieldCheck.CORRECTED
+        elif outcome.check is not FieldCheck.PASS:
+            return FieldResult(value, outcome.check, raw if value != raw else None, outcome.reason)
+    return FieldResult(value, check, raw if value != raw else None)
+
+
+def _validate_field(name: str, raw: str | None, unreadable: set[str], required: set[str], rules: list[str]) -> FieldResult:
+    if name in unreadable:
+        return FieldResult(None, FieldCheck.FAIL, reason=ValidationReason.UNREADABLE)
+    if raw is None or not raw.strip():
+        if name in required:
+            return FieldResult(None, FieldCheck.FAIL, reason=ValidationReason.MISSING)
+        return FieldResult(None, FieldCheck.UNVERIFIED, reason=ValidationReason.NOT_PRESENT)
+    return _validate_value(raw, rules)
+
+
+def validate_level1(extraction: ExtractionResult, declared_type: str) -> Level1Result:
+    """Validate an extraction against the rules of *declared_type* in its doc type definition."""
+    spec = get_doc_type_spec(declared_type) or {}
+    validation = spec.get("validation", {})
+    rules = validation.get("rules", {})
+    required = set(validation.get("key_fields", [])) | set(spec.get("expected_fields", []))
+    unreadable = set(extraction.unreadable_fields)
+    fields = {
+        name: _validate_field(name, extraction.fields.get(name), unreadable, required, rules.get(name, []))
+        for name in spec.get("fields", {})
+    }
+    reasons = [ValidationReason.TYPE_MISMATCH] if extraction.detected_type != declared_type else []
+    trusted = {name: result.value for name, result in fields.items() if result.check in _TRUSTED_CHECKS}
+    reasons.extend(run_consistency(validation.get("consistency", []), trusted))
+    return Level1Result(fields=fields, reasons=reasons)

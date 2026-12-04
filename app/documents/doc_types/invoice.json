@@ -51,27 +51,50 @@
     "subtotal",
     "iva"
   ],
-  "validators": {
-    "vin": {
-      "regex": "[A-HJ-NPR-Z0-9]{17}",
-      "description": "17 caracteres alfanum\u00e9ricos, sin I, O ni Q"
+  "validation": {
+    "key_fields": [
+      "vin",
+      "invoice_number"
+    ],
+    "rules": {
+      "folio_fiscal": [
+        "regex:[0-9A-F]{32}"
+      ],
+      "issue_date": [
+        "date"
+      ],
+      "issuer_rfc": [
+        "rfc"
+      ],
+      "customer_rfc": [
+        "rfc"
+      ],
+      "model_year": [
+        "year"
+      ],
+      "vin": [
+        "vin"
+      ],
+      "subtotal": [
+        "amount"
+      ],
+      "iva": [
+        "amount"
+      ],
+      "total": [
+        "amount"
+      ]
     },
-    "folio_fiscal": {
-      "regex": "[0-9A-F]{32}",
-      "description": "UUID de 32 caracteres hexadecimales"
-    },
-    "customer_rfc": {
-      "regex": "[A-Z\u00d1&]{3,4}\\d{6}[A-Z0-9]{3}",
-      "description": "RFC de 12 o 13 caracteres"
-    },
-    "issuer_rfc": {
-      "regex": "[A-Z\u00d1&]{3,4}\\d{6}[A-Z0-9]{3}",
-      "description": "RFC de 12 o 13 caracteres"
-    },
-    "model_year": {
-      "regex": "(19|20)\\d{2}",
-      "description": "a\u00f1o de 4 d\u00edgitos"
-    }
+    "consistency": [
+      {
+        "check": "amounts_sum",
+        "fields": [
+          "subtotal",
+          "iva",
+          "total"
+        ]
+      }
+    ]
   },
   "acceptance": {
     "min_expected_filled": 1.0,

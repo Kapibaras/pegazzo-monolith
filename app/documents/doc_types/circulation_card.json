@@ -58,27 +58,49 @@
     "registration_number",
     "card_number"
   ],
-  "validators": {
-    "registration_number": {
-      "regex": "\\d{10}",
-      "description": "10 d\u00edgitos"
+  "validation": {
+    "key_fields": [
+      "plate",
+      "vin",
+      "brand",
+      "model_line",
+      "year"
+    ],
+    "rules": {
+      "rfc": [
+        "rfc"
+      ],
+      "plate": [
+        "plate"
+      ],
+      "vin": [
+        "vin"
+      ],
+      "year": [
+        "year"
+      ],
+      "issue_date": [
+        "date"
+      ],
+      "validity": [
+        "date"
+      ],
+      "registration_number": [
+        "regex:\\d{10}"
+      ],
+      "card_number": [
+        "regex:\\d{10,11}"
+      ]
     },
-    "vin": {
-      "regex": "[A-HJ-NPR-Z0-9]{17}",
-      "description": "17 caracteres alfanum\u00e9ricos, sin I, O ni Q"
-    },
-    "plate": {
-      "regex": "[A-Z0-9]{5,8}",
-      "description": "5 a 8 caracteres alfanum\u00e9ricos"
-    },
-    "year": {
-      "regex": "(19|20)\\d{2}",
-      "description": "a\u00f1o de 4 d\u00edgitos"
-    },
-    "card_number": {
-      "regex": "\\d{10,11}",
-      "description": "10 u 11 d\u00edgitos"
-    }
+    "consistency": [
+      {
+        "check": "dates_in_order",
+        "fields": [
+          "issue_date",
+          "validity"
+        ]
+      }
+    ]
   },
   "acceptance": {
     "min_expected_filled": 1.0,

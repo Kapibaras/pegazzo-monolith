@@ -96,27 +96,61 @@
     "policy_fee",
     "iva"
   ],
-  "validators": {
-    "policy_number": {
-      "regex": "[A-Z0-9]{8,14}",
-      "description": "8 a 14 caracteres alfanum\u00e9ricos"
+  "validation": {
+    "key_fields": [
+      "insurer",
+      "policy_number",
+      "coverage_start",
+      "coverage_end",
+      "vin"
+    ],
+    "rules": {
+      "policy_number": [
+        "non_empty"
+      ],
+      "coverage_start": [
+        "date"
+      ],
+      "coverage_end": [
+        "date"
+      ],
+      "issue_date": [
+        "date"
+      ],
+      "rfc": [
+        "rfc"
+      ],
+      "postal_code": [
+        "postal_code"
+      ],
+      "model_year": [
+        "year"
+      ],
+      "vin": [
+        "vin"
+      ],
+      "net_premium": [
+        "amount"
+      ],
+      "policy_fee": [
+        "amount"
+      ],
+      "iva": [
+        "amount"
+      ],
+      "total_premium": [
+        "amount"
+      ]
     },
-    "rfc": {
-      "regex": "[A-Z\u00d1&]{3,4}\\d{6}[A-Z0-9]{3}",
-      "description": "RFC de 12 o 13 caracteres"
-    },
-    "vin": {
-      "regex": "[A-HJ-NPR-Z0-9]{17}",
-      "description": "17 caracteres alfanum\u00e9ricos, sin I, O ni Q"
-    },
-    "postal_code": {
-      "regex": "\\d{5}",
-      "description": "5 d\u00edgitos"
-    },
-    "model_year": {
-      "regex": "(19|20)\\d{2}",
-      "description": "a\u00f1o de 4 d\u00edgitos"
-    }
+    "consistency": [
+      {
+        "check": "dates_in_order",
+        "fields": [
+          "coverage_start",
+          "coverage_end"
+        ]
+      }
+    ]
   },
   "acceptance": {
     "min_expected_filled": 1.0,
