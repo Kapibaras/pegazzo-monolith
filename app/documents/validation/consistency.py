@@ -1,0 +1,58 @@
+from collections.abc import Callable, Mapping
+from decimal import Decimal
+
+from app.enum.document import ValidationReason
+
+AMOUNT_TOLERANCE = Decimal("1.00")
+
+
+def curp_birth_date(curp: str, birth_date: str) -> bool:
+    """Compare the `YYMMDD` of CURP positions 5-10 (position 17: digit before 2000, letter from 2000) with *birth_date*."""
+    century = 1900 if curp[16].isdigit() else 2000
+    return f"{century + int(curp[4:6]):04d}-{curp[6:8]}-{curp[8:10]}" == birth_date
+
+
+def curp_sex(curp: str, sex: str) -> bool:
+    """Compare the sex encoded at CURP position 11 (`H`, `M` or `X`) with *sex*."""
+    return curp[10] == sex
+
+
+def elector_key_birth_date(elector_key: str, birth_date: str) -> bool:
+    """Compare the `YYMMDD` of clave de elector positions 7-12 with *birth_date*."""
+    return elector_key[6:12] == f"{birth_date[2:4]}{birth_date[5:7]}{birth_date[8:10]}"
+
+
+def elector_key_sex(elector_key: str, sex: str) -> bool:
+    """Compare the sex encoded at clave de elector position 15 (`H` or `M`) with *sex*."""
+    return elector_key[14] == sex
+
+
+def amounts_sum(subtotal: str, tax: str, total: str) -> bool:
+    """Check `subtotal + tax = total` within ``AMOUNT_TOLERANCE`` (rounding on printed CFDI)."""
+    return abs(Decimal(subtotal) + Decimal(tax) - Decimal(total)) <= AMOUNT_TOLERANCE
+
+
+def dates_in_order(earlier: str, later: str) -> bool:
+    """Check that *later* is not before *earlier* (ISO dates or four-digit years of the same kind)."""
+    return len(earlier) != len(later) or earlier <= later
+
+
+CHECKS: dict[str, tuple[Callable[..., bool], ValidationReason]] = {
+    "amounts_sum": (amounts_sum, ValidationReason.AMOUNTS_MISMATCH),
+    "curp_birth_date": (curp_birth_date, ValidationReason.INCONSISTENT_BIRTH_DATE),
+    "curp_sex": (curp_sex, ValidationReason.INCONSISTENT_SEX),
+    "dates_in_order": (dates_in_order, ValidationReason.DATES_OUT_OF_ORDER),
+    "elector_key_birth_date": (elector_key_birth_date, ValidationReason.INCONSISTENT_BIRTH_DATE),
+    "elector_key_sex": (elector_key_sex, ValidationReason.INCONSISTENT_SEX),
+}
+
+
+def run_consistency(checks: list[dict], values: Mapping[str, str]) -> list[ValidationReason]:
+    """Run the declared checks whose fields all have a trusted value; return the reasons of the failing ones."""
+    reasons: list[ValidationReason] = []
+    for entry in checks:
+        check, reason = CHECKS[entry["check"]]
+        fields = entry["fields"]
+        if all(name in values for name in fields) and not check(*(values[name] for name in fields)):
+            reasons.append(reason)
+    return list(dict.fromkeys(reasons))
