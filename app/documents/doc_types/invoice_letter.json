@@ -63,7 +63,14 @@
         "year"
       ]
     },
-    "consistency": []
+    "consistency": [],
+    "cross_checks": []
+  },
+  "form_mapping": {
+    "car": {
+      "financing_agency": "financier",
+      "financing_contract_number": "contract_number"
+    }
   },
   "acceptance": {
     "min_expected_filled": 1.0,

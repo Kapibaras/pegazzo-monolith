@@ -150,7 +150,36 @@
           "coverage_end"
         ]
       }
+    ],
+    "cross_checks": [
+      {
+        "field": "vin",
+        "compare": "code",
+        "siblings": {
+          "circulation_card": "vin"
+        },
+        "entity": "vin"
+      },
+      {
+        "field": "plates",
+        "compare": "code",
+        "siblings": {
+          "circulation_card": "plate"
+        },
+        "entity": "plate"
+      }
     ]
+  },
+  "form_mapping": {
+    "car": {
+      "insurance_provider_id": {
+        "from": "insurer",
+        "transform": "insurer_catalog"
+      },
+      "policy_number": "policy_number",
+      "start_date": "coverage_start",
+      "expiration_date": "coverage_end"
+    }
   },
   "acceptance": {
     "min_expected_filled": 1.0,

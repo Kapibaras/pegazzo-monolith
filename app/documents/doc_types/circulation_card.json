@@ -13,6 +13,8 @@
   "fields": {
     "document_type": "type of document",
     "owner_name": "full name of the owner (nombre del propietario) exactly as printed",
+    "owner_given_name": "given name(s) of the owner, taken from owner_name",
+    "owner_surnames": "paternal and maternal surnames of the owner, taken from owner_name",
     "rfc": "owner RFC, empty if blank",
     "plate": "license plate (placas)",
     "vin": "vehicle identification number (NIV)",
@@ -50,6 +52,8 @@
   ],
   "optional_fields": [
     "rfc",
+    "owner_given_name",
+    "owner_surnames",
     "vehicle_class_type",
     "origin",
     "cylinders",
@@ -100,12 +104,26 @@
           "validity"
         ]
       }
-    ]
+    ],
+    "cross_checks": []
+  },
+  "form_mapping": {
+    "car": {
+      "plate": "plate",
+      "vin": "vin",
+      "engine_serial_number": "engine_number",
+      "make": "brand",
+      "model": "model_line",
+      "year": "year",
+      "passengers_number": "passengers",
+      "legal_owner_name": "owner_given_name",
+      "legal_owner_surnames": "owner_surnames"
+    }
   },
   "acceptance": {
     "min_expected_filled": 1.0,
     "min_accuracy": 0.9,
     "max_validation_failures": 0
   },
-  "extra_instructions": "The card may be rotated 90 degrees: read every digit carefully, character by character, and do not drop or merge digits. Layouts change by state. registration_number is ONLY the 'n\u00famero de registro de la entidad' printed on some state cards; if the card prints a 'No. Tarjeta' instead, leave registration_number empty and put that number in card_number. Never copy one into the other. validity must be copied exactly as printed (it can be a word such as CONDICIONADA or a date); do not substitute the issue date. On cards that print make and line together in one 'Veh\u00edculo' field, split them: brand = manufacturer, model_line = the rest."
+  "extra_instructions": "The card may be rotated 90 degrees: read every digit carefully, character by character, and do not drop or merge digits. Layouts change by state. registration_number is ONLY the 'n\u00famero de registro de la entidad' printed on some state cards; if the card prints a 'No. Tarjeta' instead, leave registration_number empty and put that number in card_number. Never copy one into the other. validity must be copied exactly as printed (it can be a word such as CONDICIONADA or a date); do not substitute the issue date. On cards that print make and line together in one 'Veh\u00edculo' field, split them: brand = manufacturer, model_line = the rest. owner_given_name and owner_surnames split owner_name: some states print the surnames first (e.g. 'PEREZ LOPEZ JUAN'), others the given names first. Put the given name(s) in owner_given_name and the paternal and maternal surnames in owner_surnames. If you cannot tell which words are the surnames, leave both empty. This split is the only case where a value is taken from another field."
 }

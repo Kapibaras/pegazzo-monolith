@@ -87,7 +87,14 @@
         "amount"
       ]
     },
-    "consistency": []
+    "consistency": [],
+    "cross_checks": []
+  },
+  "form_mapping": {
+    "car": {
+      "financing_agency": "financier",
+      "financing_term_months": "loan_term_months"
+    }
   },
   "acceptance": {
     "min_expected_filled": 1.0,

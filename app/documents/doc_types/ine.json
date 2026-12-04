@@ -35,7 +35,8 @@
   },
   "expected_fields": [
     "document_type",
-    "full_name",
+    "given_name",
+    "first_surname",
     "curp",
     "clave_elector",
     "date_of_birth",
@@ -44,9 +45,8 @@
     "gender"
   ],
   "optional_fields": [
-    "first_surname",
+    "full_name",
     "second_surname",
-    "given_name",
     "colony",
     "postal_code",
     "city",
@@ -59,7 +59,8 @@
   "validation": {
     "key_fields": [
       "curp",
-      "full_name",
+      "given_name",
+      "first_surname",
       "expiry_year"
     ],
     "rules": {
@@ -124,7 +125,39 @@
           "expiry_year"
         ]
       }
+    ],
+    "cross_checks": [
+      {
+        "field": "full_name",
+        "compare": "name",
+        "siblings": {
+          "driver_license": "full_name"
+        },
+        "entity": [
+          "name",
+          "surnames"
+        ]
+      }
     ]
+  },
+  "form_mapping": {
+    "driver": {
+      "name": "given_name",
+      "surnames": [
+        "first_surname",
+        "second_surname"
+      ],
+      "identification_number": "curp"
+    },
+    "associate": {
+      "name": "given_name",
+      "surnames": [
+        "first_surname",
+        "second_surname"
+      ],
+      "curp": "curp",
+      "birth_date": "date_of_birth"
+    }
   },
   "acceptance": {
     "min_expected_filled": 1.0,

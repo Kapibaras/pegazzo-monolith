@@ -14,6 +14,9 @@
     "rfc": "RFC",
     "curp": "CURP, empty for companies",
     "full_name": "name of the taxpayer (nombre, denominaci\u00f3n o raz\u00f3n social) as printed",
+    "given_name": "given name(s) (Nombre(s))",
+    "first_surname": "paternal surname (Primer Apellido)",
+    "second_surname": "maternal surname (Segundo Apellido)",
     "tax_regime": "tax regime (r\u00e9gimen) as printed; if several, the first one",
     "street": "street of the fiscal address (nombre de vialidad)",
     "exterior_number": "exterior number",
@@ -30,11 +33,14 @@
     "document_type",
     "rfc",
     "full_name",
+    "given_name",
+    "first_surname",
     "tax_regime",
     "postal_code",
     "issue_date"
   ],
   "optional_fields": [
+    "second_surname",
     "curp",
     "street",
     "exterior_number",
@@ -48,7 +54,8 @@
   "validation": {
     "key_fields": [
       "rfc",
-      "full_name"
+      "given_name",
+      "first_surname"
     ],
     "rules": {
       "rfc": [
@@ -64,12 +71,41 @@
         "date"
       ]
     },
-    "consistency": []
+    "consistency": [],
+    "cross_checks": [
+      {
+        "field": "curp",
+        "compare": "code",
+        "siblings": {
+          "ine": "curp"
+        },
+        "entity": "curp"
+      },
+      {
+        "field": "curp",
+        "compare": "curp_birth_date",
+        "siblings": {
+          "ine": "date_of_birth"
+        },
+        "entity": "birth_date"
+      }
+    ]
+  },
+  "form_mapping": {
+    "associate": {
+      "name": "given_name",
+      "surnames": [
+        "first_surname",
+        "second_surname"
+      ],
+      "rfc": "rfc",
+      "curp": "curp"
+    }
   },
   "acceptance": {
     "min_expected_filled": 1.0,
     "min_accuracy": 0.9,
     "max_validation_failures": 0
   },
-  "extra_instructions": "The certificate is issued by the SAT. The first page has the identification (RFC, CURP, name, idCIF) and the fiscal address; the regimes and obligations follow. issue_date is the date in 'Lugar y Fecha de Emisi\u00f3n', without the place. Copy RFC and CURP character by character. Do not take values from the QR code or the barcode."
+  "extra_instructions": "The certificate is issued by the SAT. The first page has the identification (RFC, CURP, name, idCIF) and the fiscal address; the regimes and obligations follow. issue_date is the date in 'Lugar y Fecha de Emisi\u00f3n', without the place. Copy RFC and CURP character by character. Do not take values from the QR code or the barcode. given_name, first_surname and second_surname are the 'Nombre (s)', 'Primer Apellido' and 'Segundo Apellido' lines of the identification data; copy each one as printed."
 }
