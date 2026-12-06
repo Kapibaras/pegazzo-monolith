@@ -40,6 +40,7 @@ class TestValidationBlock:
 
             assert set(entry["fields"]) <= fields
             assert len(entry["fields"]) == len(inspect.signature(check).parameters)
+            assert entry.get("distrust", entry["fields"][0]) in entry["fields"]
 
     def test_cross_checks_compare_fields_with_other_types_or_the_entity(self, name):
         fields = set(SPECS[name].get("fields", {}))
@@ -62,6 +63,18 @@ class TestValidationBlock:
                 assert transform is None or transform in TRANSFORMS
 
 
+def test_every_form_field_has_one_owner_document():
+    owners: dict[tuple[str, str], list[str]] = {}
+    for name, spec in SPECS.items():
+        for entity_type, mapping in spec["form_mapping"].items():
+            for form_field in mapping:
+                owners.setdefault((entity_type, form_field), []).append(name)
+
+    shared = {field: names for field, names in owners.items() if len(names) > 1}
+
+    assert shared == {("car", "financing_agency"): ["credit_contract", "invoice_letter"]}
+
+
 @pytest.mark.parametrize(
     ("name", "key_fields"),
     [
@@ -70,7 +83,7 @@ class TestValidationBlock:
         ("invoice", ["vin", "invoice_number"]),
         ("invoice_letter", ["financier", "contract_number", "vin"]),
         ("insurance_policy", ["insurer", "policy_number", "coverage_start", "coverage_end", "vin"]),
-        ("tax_status_certificate", ["rfc", "given_name", "first_surname"]),
+        ("tax_status_certificate", ["rfc", "full_name"]),
         ("credit_contract", []),
         ("driver_license", []),
         ("proof_of_address", []),

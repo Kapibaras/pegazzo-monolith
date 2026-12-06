@@ -123,7 +123,6 @@ class ValidationWarningCode(StrEnum):
     """Stable code of a level-2 warning; the user-facing text is built by the frontend."""
 
     FIELD_FAILED = "field_failed"
-    INCONSISTENT_DOCUMENT = "inconsistent_document"
     CROSS_CHECK_DIFFERENCE = "cross_check_difference"
     CROSS_CHECK_CONFLICT = "cross_check_conflict"
     INSURER_NOT_IN_CATALOG = "insurer_not_in_catalog"
