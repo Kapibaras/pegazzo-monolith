@@ -39,7 +39,6 @@ class TestPrefillRule:
             FieldResult("ABC123", FieldCheck.PASS),
             FieldResult("CLV0602102I4", FieldCheck.CORRECTED, raw_value="CLV060210214"),
             FieldResult("TOYOTA", FieldCheck.UNVERIFIED),
-            FieldResult("MR2BF8C30P0014382", FieldCheck.CONFLICT, reference_value="MR2BF8C30P0014381"),
             FieldResult("MR2BF8C30P0014362", FieldCheck.FAIL, reason=ValidationReason.VIN_CHECK_DIGIT),
         ],
     )
@@ -50,6 +49,7 @@ class TestPrefillRule:
         "result",
         [
             FieldResult("19", FieldCheck.FAIL, reason=ValidationReason.FORMAT),
+            FieldResult("MR2BF8C30P0014382", FieldCheck.CONFLICT, reference_value="3N1CN7AE9RK408877"),
             FieldResult(None, FieldCheck.FAIL, reason=ValidationReason.MISSING),
             FieldResult(None, FieldCheck.FAIL, reason=ValidationReason.UNREADABLE),
             FieldResult(None, FieldCheck.UNVERIFIED, reason=ValidationReason.NOT_PRESENT),
@@ -211,19 +211,14 @@ class TestPersonMappings:
 
         assert "surnames" not in _prefill("ine", "driver", values)[0]
 
-    def test_tax_status_certificate_for_an_associate(self):
+    def test_tax_status_certificate_only_fills_the_rfc_of_an_associate(self):
         values = {
             "rfc": _passed("GODE561231GR8"),
             "curp": _passed("HEGG560427MVZRRL04"),
-            "given_name": FieldResult("GABRIELA", FieldCheck.UNVERIFIED),
-            "first_surname": FieldResult("FLORES", FieldCheck.UNVERIFIED),
-            "second_surname": FieldResult("RUIZ", FieldCheck.UNVERIFIED),
+            "full_name": FieldResult("GABRIELA FLORES RUIZ", FieldCheck.UNVERIFIED),
         }
 
-        assert _prefill("tax_status_certificate", "associate", values) == (
-            {"name": "GABRIELA", "surnames": "FLORES RUIZ", "rfc": "GODE561231GR8", "curp": "HEGG560427MVZRRL04"},
-            [],
-        )
+        assert _prefill("tax_status_certificate", "associate", values) == ({"rfc": "GODE561231GR8"}, [])
 
     @pytest.mark.parametrize(
         ("declared_type", "entity_type"),

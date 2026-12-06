@@ -1,13 +1,14 @@
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from app.documents.extraction.base import ExtractionResult
 from app.documents.registry import get_doc_type_spec
 from app.documents.validation.acceptance import evaluate_acceptance, expiry_date
+from app.documents.validation.consistency import distrusted_fields
 from app.documents.validation.cross_checks import run_cross_checks
-from app.documents.validation.engine import FieldResult, Level1Result
-from app.documents.validation.mapping import build_prefill, form_mapping
+from app.documents.validation.engine import TRUSTED_CHECKS, FieldResult, Level1Result
+from app.documents.validation.mapping import build_prefill, form_mapping, mapping_sources
 from app.enum.document import FieldCheck, RejectionReason, ValidationReason, ValidationWarningCode
 
 
@@ -57,18 +58,21 @@ class AnalysisValidationResult:
         }
 
 
-def _level1_warnings(level1: Level1Result, rejected: set[str]) -> list[ValidationWarning]:
-    warnings = [
+def _failed_form_fields(fields: Mapping[str, FieldResult], mapping: Mapping[str, Any]) -> list[ValidationWarning]:
+    sources = {name for source in mapping.values() for name in mapping_sources(source)[0]}
+    return [
         ValidationWarning(ValidationWarningCode.FIELD_FAILED, name, result.reason)
-        for name, result in level1.fields.items()
-        if result.check is FieldCheck.FAIL and name not in rejected
+        for name, result in fields.items()
+        if result.check is FieldCheck.FAIL and name in sources
     ]
-    warnings.extend(
-        ValidationWarning(ValidationWarningCode.INCONSISTENT_DOCUMENT, reason=reason)
-        for reason in level1.reasons
-        if reason is not ValidationReason.TYPE_MISMATCH
-    )
-    return warnings
+
+
+def _distrust_inconsistent(level1: Level1Result, consistency: list[dict]) -> dict[str, FieldResult]:
+    trusted = {name: result.value for name, result in level1.fields.items() if result.check in TRUSTED_CHECKS}
+    fields = dict(level1.fields)
+    for name, reason in distrusted_fields(consistency, trusted).items():
+        fields[name] = replace(fields[name], check=FieldCheck.FAIL, reason=reason)
+    return fields
 
 
 def validate_level2(
@@ -85,18 +89,22 @@ def validate_level2(
 
     *siblings* are the level-1 results of the other documents of the same registration, keyed by document type;
     *entity* holds the form fields of the existing entity; *insurer_catalog* is `(id, name)` of the insurers.
-    A document that is not acceptable gets no prefill.
+    The `distrust` field of a failing consistency check is not prefilled nor cross-checked. Only failures of
+    fields that fill the form are warned. A document that is not acceptable gets no prefill and no warnings.
     """
     spec = get_doc_type_spec(declared_type) or {}
     validation = spec.get("validation", {})
     key_fields = validation.get("key_fields", [])
-    fields, findings = run_cross_checks(validation.get("cross_checks", []), level1.fields, key_fields, siblings or {}, entity)
+    fields = _distrust_inconsistent(level1, validation.get("consistency", []))
+    fields, findings = run_cross_checks(validation.get("cross_checks", []), fields, key_fields, siblings or {}, entity)
     rejection_reason, rejected_fields = evaluate_acceptance(level1, key_fields)
-    warnings = _level1_warnings(level1, set(rejected_fields))
-    warnings.extend(ValidationWarning(finding.code, finding.field, source=finding.source) for finding in findings)
     prefill: dict[str, str | int] = {}
+    warnings: list[ValidationWarning] = []
     if rejection_reason is None:
-        prefill, insurer_warnings = build_prefill(form_mapping(declared_type, entity_type), fields, insurer_catalog)
+        mapping = form_mapping(declared_type, entity_type)
+        warnings = _failed_form_fields(fields, mapping)
+        warnings.extend(ValidationWarning(finding.code, finding.field, source=finding.source) for finding in findings)
+        prefill, insurer_warnings = build_prefill(mapping, fields, insurer_catalog)
         warnings.extend(ValidationWarning(code, field) for code, field in insurer_warnings)
     return AnalysisValidationResult(
         fields=fields,

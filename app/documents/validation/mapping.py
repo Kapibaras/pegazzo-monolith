@@ -37,8 +37,10 @@ def ai_sourced_form_fields(entity_type: str) -> frozenset[str]:
 
 
 def is_prefillable(result: FieldResult) -> bool:
-    """Prefill rule: a field with a value is prefilled unless it failed for a blocking reason."""
-    return result.value is not None and (result.check is not FieldCheck.FAIL or result.reason in NON_BLOCKING_REASONS)
+    """Prefill rule: a field with a value is prefilled unless it is in conflict or failed for a blocking reason."""
+    if result.value is None or result.check is FieldCheck.CONFLICT:
+        return False
+    return result.check is not FieldCheck.FAIL or result.reason in NON_BLOCKING_REASONS
 
 
 def _insurer_words(name: str) -> frozenset[str]:

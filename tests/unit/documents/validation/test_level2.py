@@ -58,9 +58,6 @@ TAX_STATUS_CERTIFICATE = {
     "rfc": "HEGG560427AB3",
     "curp": "HEGG560427MVZRRL04",
     "full_name": "GLORIA HERNANDEZ GARCIA",
-    "given_name": "GLORIA",
-    "first_surname": "HERNANDEZ",
-    "second_surname": "GARCIA",
     "tax_regime": "SUELDOS Y SALARIOS",
     "postal_code": "91000",
     "issue_date": "05/01/2025",
@@ -130,11 +127,12 @@ class TestCirculationCard:
         assert result.prefill["vin"] == "MR2BF8C30P0014362"
         assert _codes(result) == [(ValidationWarningCode.FIELD_FAILED, "vin", ValidationReason.VIN_CHECK_DIGIT, None)]
 
-    def test_failed_non_key_field_is_a_warning(self):
+    def test_failed_field_outside_the_form_is_not_warned(self):
         result = _validate({**CIRCULATION_CARD, "registration_number": "19"}, "circulation_card", "car")
 
         assert result.acceptable
-        assert _codes(result) == [(ValidationWarningCode.FIELD_FAILED, "registration_number", ValidationReason.FORMAT, None)]
+        assert result.fields["registration_number"].check is FieldCheck.FAIL
+        assert result.warnings == []
 
     def test_validity_word_has_no_expiry_date(self):
         assert _validate({**CIRCULATION_CARD, "validity": "CONDICIONADA"}, "circulation_card", "car").expiry_date is None
@@ -149,7 +147,7 @@ class TestRejections:
         assert not result.acceptable
         assert result.rejection_reason is RejectionReason.WRONG_DOCUMENT
         assert result.prefill == {}
-        assert ValidationReason.TYPE_MISMATCH not in [w.reason for w in result.warnings]
+        assert result.warnings == []
 
     def test_missing_key_field(self):
         result = _validate({**CIRCULATION_CARD, "plate": None}, "circulation_card", "car")
@@ -158,13 +156,14 @@ class TestRejections:
         assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
         assert result.rejected_fields == ["plate"]
         assert result.prefill == {}
+        assert result.warnings == []
 
     def test_failed_key_field(self):
         result = _validate({**CIRCULATION_CARD, "year": "2033"}, "circulation_card", "car")
 
         assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
         assert result.rejected_fields == ["year"]
-        assert ValidationWarningCode.FIELD_FAILED not in [w.code for w in result.warnings]
+        assert result.warnings == []
 
 
 class TestPolicyCrossChecks:
@@ -209,6 +208,18 @@ class TestPolicyCrossChecks:
         assert result.expiry_date == "2025-03-01"
         assert result.warnings == []
 
+    def test_not_applicable_plates_are_not_compared(self):
+        result = _validate(
+            {**INSURANCE_POLICY, "plates": "NA"},
+            "insurance_policy",
+            "car",
+            siblings=_card_sibling(),
+            insurer_catalog=CATALOG,
+        )
+
+        assert result.fields["plates"].check is FieldCheck.UNVERIFIED
+        assert result.warnings == []
+
     def test_insurer_not_in_catalog(self):
         result = _validate({**INSURANCE_POLICY, "insurer": "HDI SEGUROS"}, "insurance_policy", "car", insurer_catalog=CATALOG)
 
@@ -247,12 +258,26 @@ class TestIneAndLicence:
 
         assert _codes(result) == [(ValidationWarningCode.CROSS_CHECK_DIFFERENCE, "full_name", None, "entity")]
 
-    def test_inconsistent_birth_date_is_a_document_warning(self):
+    def test_inconsistent_birth_date_is_not_warned_when_the_form_has_no_birth_date(self):
         result = _validate({**INE, "date_of_birth": "27/04/1957"}, "ine", "driver")
 
         assert result.acceptable
+        assert result.fields["date_of_birth"].reason is ValidationReason.INCONSISTENT_BIRTH_DATE
+        assert result.warnings == []
+
+    def test_birth_date_contradicting_the_curp_is_not_prefilled(self):
+        result = _validate({**INE, "date_of_birth": "27/04/1957"}, "ine", "associate")
+
+        assert result.fields["date_of_birth"].to_dict() == {
+            "value": "1957-04-27",
+            "check": "fail",
+            "raw_value": "27/04/1957",
+            "reason": "inconsistent_birth_date",
+        }
+        assert "birth_date" not in result.prefill
+        assert result.prefill["curp"] == "HEGG560427MVZRRL04"
         assert _codes(result) == [
-            (ValidationWarningCode.INCONSISTENT_DOCUMENT, None, ValidationReason.INCONSISTENT_BIRTH_DATE, None),
+            (ValidationWarningCode.FIELD_FAILED, "date_of_birth", ValidationReason.INCONSISTENT_BIRTH_DATE, None),
         ]
 
     def test_missing_split_name_rejects_the_ine(self):
@@ -260,6 +285,25 @@ class TestIneAndLicence:
 
         assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
         assert result.rejected_fields == ["given_name"]
+
+
+class TestInvoice:
+    """Billing value of an invoice whose amounts do not add up."""
+
+    def test_total_that_does_not_add_up_is_not_prefilled(self):
+        invoice = {
+            "document_type": "FACTURA",
+            "invoice_number": "A31012",
+            "vin": VIN,
+            "subtotal": "293017.24",
+            "iva": "46882.76",
+            "total": "389900.00",
+        }
+
+        result = _validate(invoice, "invoice", "car")
+
+        assert result.fields["total"].reason is ValidationReason.AMOUNTS_MISMATCH
+        assert result.prefill == {"bill_number": "A31012"}
 
 
 class TestTaxStatusCertificate:
@@ -272,7 +316,7 @@ class TestTaxStatusCertificate:
 
         assert result.fields["curp"].check is FieldCheck.CONFLICT
         assert result.fields["curp"].reference_value == "1957-04-27"
-        assert result.prefill["curp"] == "HEGG560427MVZRRL04"
+        assert result.prefill == {"rfc": "HEGG560427AB3"}
 
 
 class TestContract:
