@@ -5,6 +5,7 @@ from app.documents.validation.consistency import (
     curp_birth_date,
     curp_sex,
     dates_in_order,
+    distrusted_fields,
     elector_key_birth_date,
     elector_key_sex,
     run_consistency,
@@ -18,6 +19,7 @@ CHECKS = [
     {"check": "elector_key_birth_date", "fields": ["clave_elector", "date_of_birth"]},
     {"check": "curp_sex", "fields": ["curp", "gender"]},
 ]
+DISTRUST_CHECKS = [{**CHECKS[0], "distrust": "date_of_birth"}, *CHECKS[1:]]
 
 
 class TestEncodedBirthDateAndSex:
@@ -90,3 +92,17 @@ class TestRunConsistency:
 
     def test_checks_with_a_missing_value_are_skipped(self):
         assert run_consistency(CHECKS, {"curp": CURP, "gender": "H"}) == [ValidationReason.INCONSISTENT_SEX]
+
+
+class TestDistrustedFields:
+    """Field without a check digit named by a failing check."""
+
+    def test_failing_check_distrusts_its_field(self):
+        values = {"curp": CURP, "clave_elector": ELECTOR_KEY, "date_of_birth": "1956-08-08", "gender": "H"}
+
+        assert distrusted_fields(DISTRUST_CHECKS, values) == {"date_of_birth": ValidationReason.INCONSISTENT_BIRTH_DATE}
+
+    def test_passing_check_distrusts_nothing(self):
+        values = {"curp": CURP, "clave_elector": ELECTOR_KEY, "date_of_birth": "1956-04-27", "gender": "M"}
+
+        assert distrusted_fields(DISTRUST_CHECKS, values) == {}
