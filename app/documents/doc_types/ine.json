@@ -95,7 +95,8 @@
         "fields": [
           "curp",
           "date_of_birth"
-        ]
+        ],
+        "distrust": "date_of_birth"
       },
       {
         "check": "curp_sex",

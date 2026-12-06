@@ -92,7 +92,8 @@
           "subtotal",
           "iva",
           "total"
-        ]
+        ],
+        "distrust": "total"
       }
     ],
     "cross_checks": [
