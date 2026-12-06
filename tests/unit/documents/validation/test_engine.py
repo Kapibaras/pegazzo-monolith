@@ -195,6 +195,12 @@ class TestMissingAndUnreadable:
 
         assert result.fields["curp"].reason is ValidationReason.MISSING
 
+    @pytest.mark.parametrize("printed", ["NA", "n/a", "S/P", "No aplica", "SIN  PLACAS"])
+    def test_not_applicable_marker_counts_as_absent(self, printed):
+        result = validate_level1(_extraction({**INSURANCE_POLICY, "plates": printed}, "insurance_policy"), "insurance_policy")
+
+        assert result.fields["plates"].to_dict() == {"value": None, "check": "unverified", "reason": "not_present"}
+
 
 class TestFieldResults:
     """Correction, failures and non-blocking flags."""

@@ -10,7 +10,8 @@ from app.enum.document import FieldCheck, ValidationReason
 
 NON_BLOCKING_REASONS = frozenset({ValidationReason.VIN_CHECK_DIGIT})
 
-_TRUSTED_CHECKS = frozenset({FieldCheck.PASS, FieldCheck.CORRECTED})
+TRUSTED_CHECKS = frozenset({FieldCheck.PASS, FieldCheck.CORRECTED})
+ABSENT_VALUES = frozenset({"NA", "N/A", "N.A.", "S/P", "NO APLICA", "SIN PLACAS"})
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,7 @@ def _validate_value(raw: str, rules: list[str]) -> FieldResult:
 def _validate_field(name: str, raw: str | None, unreadable: set[str], required: set[str], rules: list[str]) -> FieldResult:
     if name in unreadable:
         return FieldResult(None, FieldCheck.FAIL, reason=ValidationReason.UNREADABLE)
-    if raw is None or not raw.strip():
+    if raw is None or not raw.strip() or " ".join(raw.upper().split()) in ABSENT_VALUES:
         if name in required:
             return FieldResult(None, FieldCheck.FAIL, reason=ValidationReason.MISSING)
         return FieldResult(None, FieldCheck.UNVERIFIED, reason=ValidationReason.NOT_PRESENT)
@@ -85,6 +86,6 @@ def validate_level1(extraction: ExtractionResult, declared_type: str) -> Level1R
         for name in spec.get("fields", {})
     }
     reasons = [ValidationReason.TYPE_MISMATCH] if extraction.detected_type != declared_type else []
-    trusted = {name: result.value for name, result in fields.items() if result.check in _TRUSTED_CHECKS}
+    trusted = {name: result.value for name, result in fields.items() if result.check in TRUSTED_CHECKS}
     reasons.extend(run_consistency(validation.get("consistency", []), trusted))
     return Level1Result(fields=fields, reasons=reasons)
