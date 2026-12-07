@@ -10,20 +10,15 @@ from __future__ import annotations
 import logging
 import time
 
+from app.documents.extraction.errors import ProviderUnavailableError
+
 logger = logging.getLogger(__name__)
+
+__all__ = ["BudgetExhaustedError", "ProviderUnavailableError", "is_retryable_status", "with_retries"]
 
 RETRY_STATUS_CODES = {503, 429}
 DEFAULT_BACKOFFS = [5, 15, 45, 90]
 BUDGET_SECONDS = 180
-
-
-class ProviderUnavailableError(Exception):
-    """Raised when an AI provider returns a retryable error."""
-
-    def __init__(self, message: str, status_code: int | None = None, retry_after: int | None = None):
-        super().__init__(message)
-        self.status_code = status_code
-        self.retry_after = retry_after
 
 
 class BudgetExhaustedError(Exception):

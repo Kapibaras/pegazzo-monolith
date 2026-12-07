@@ -15,13 +15,13 @@ from google.genai import types
 from app.config import AI
 from app.config.constants import ExtractionConfig
 from app.documents.extraction.base import ExtractionFile, ExtractionOptions, ExtractionResult
-from app.documents.extraction.errors import ExtractionError, ProviderUnavailableError
+from app.documents.extraction.classifier import classify_api_error, is_content_block
+from app.documents.extraction.errors import ExtractionError, ProviderErrorClass, ProviderUnavailableError
 from app.documents.extraction.pages import prepare_files
 from app.documents.extraction.prompt import UNKNOWN_TYPE, build_prompt, extraction_spec, taxonomy
 from app.enum.document import ExpirySource
 from app.utils.logging_config import logger
 
-RETRYABLE_STATUS = frozenset({408, 429})
 INVALID_RESPONSE_ERRORS = (
     json.JSONDecodeError,
     genai_errors.UnknownApiResponseError,
@@ -91,10 +91,10 @@ def parse_output(text: str, declared_type: str) -> ParsedOutput:
         data = json.loads(text)
     except (TypeError, ValueError) as ex:
         msg = "The provider returned invalid JSON"
-        raise ExtractionError(msg) from ex
+        raise ProviderUnavailableError(msg) from ex
     if not isinstance(data, dict):
         msg = "The provider did not return a JSON object"
-        raise ExtractionError(msg)
+        raise ProviderUnavailableError(msg)
 
     raw_fields = data.get("fields")
     raw_fields = raw_fields if isinstance(raw_fields, dict) else {}
@@ -121,9 +121,22 @@ def parse_output(text: str, declared_type: str) -> ParsedOutput:
 
 def _map_api_error(ex: genai_errors.APIError) -> Exception:
     code = ex.code
-    if code in RETRYABLE_STATUS or (code is not None and code >= 500):
-        return ProviderUnavailableError(f"Provider unavailable ({code})", status_code=code)
-    return ExtractionError(f"Provider rejected the request ({code})", status_code=code)
+    info = classify_api_error(code, ex.status, ex.message, ex.details)
+    if info.error_class is ProviderErrorClass.TRANSIENT:
+        return ProviderUnavailableError(
+            f"Provider unavailable ({code})",
+            status_code=code,
+            retry_after=info.retry_after,
+            provider_status=info.status,
+            provider_reason=info.reason,
+        )
+    return ExtractionError(
+        f"Provider rejected the request ({code})",
+        status_code=code,
+        error_class=info.error_class,
+        provider_status=info.status,
+        provider_reason=info.reason,
+    )
 
 
 class GeminiExtractor:
@@ -140,7 +153,7 @@ class GeminiExtractor:
         if self._client is None:
             if not AI.GOOGLE_API_KEY:
                 msg = "GOOGLE_API_KEY is not configured"
-                raise ExtractionError(msg)
+                raise ExtractionError(msg, error_class=ProviderErrorClass.CONFIGURATION)
             self._client = genai.Client(
                 api_key=AI.GOOGLE_API_KEY,
                 http_options=types.HttpOptions(timeout=int(self.timeout_seconds * 1000)),
@@ -153,7 +166,9 @@ class GeminiExtractor:
             extra["thinking_config"] = types.ThinkingConfig(thinking_level=options.thinking_level.upper())
         if options.media_resolution:
             extra["media_resolution"] = types.MediaResolution[f"MEDIA_RESOLUTION_{options.media_resolution.upper()}"]
+        timeout = options.timeout_seconds or self.timeout_seconds
         return types.GenerateContentConfig(
+            http_options=types.HttpOptions(timeout=int(timeout * 1000)),
             temperature=0,
             max_output_tokens=ExtractionConfig.MAX_OUTPUT_TOKENS,
             response_mime_type="application/json",
@@ -162,9 +177,9 @@ class GeminiExtractor:
             **extra,
         )
 
-    async def _generate(self, contents: list[Any], config: types.GenerateContentConfig) -> Any:
+    async def _generate(self, contents: list[Any], config: types.GenerateContentConfig, timeout: float) -> Any:
         try:
-            async with asyncio.timeout(self.timeout_seconds):
+            async with asyncio.timeout(timeout):
                 return await self.client.aio.models.generate_content(model=self.model, contents=contents, config=config)
         except genai_errors.APIError as ex:
             raise _map_api_error(ex) from ex
@@ -179,22 +194,26 @@ class GeminiExtractor:
             raise ProviderUnavailableError(msg) from ex
         except ValueError as ex:
             msg = "Provider request could not be built"
-            raise ExtractionError(msg) from ex
+            raise ExtractionError(msg, error_class=ProviderErrorClass.CONFIGURATION) from ex
 
     @staticmethod
     def _response_text(response: Any) -> str:
         feedback = getattr(response, "prompt_feedback", None)
-        if feedback is not None and getattr(feedback, "block_reason", None):
+        block_reason = _enum_name(getattr(feedback, "block_reason", None)) if feedback else None
+        if block_reason:
             msg = "The provider blocked the request"
-            raise ExtractionError(msg)
+            raise ExtractionError(msg, error_class=ProviderErrorClass.CONTENT_BLOCKED, provider_reason=block_reason)
         candidates = getattr(response, "candidates", None) or []
         if not candidates:
             msg = "The provider returned no candidates"
-            raise ExtractionError(msg)
-        finish = getattr(getattr(candidates[0], "finish_reason", None), "name", None)
+            raise ProviderUnavailableError(msg)
+        finish = _enum_name(getattr(candidates[0], "finish_reason", None))
         if finish == "MAX_TOKENS":
             msg = "The provider output was truncated"
-            raise ExtractionError(msg)
+            raise ExtractionError(msg, error_class=ProviderErrorClass.OUTPUT_LIMIT, provider_reason=finish)
+        if is_content_block(finish):
+            msg = "The provider blocked the response"
+            raise ExtractionError(msg, error_class=ProviderErrorClass.CONTENT_BLOCKED, provider_reason=finish)
         return response.text or ""
 
     async def extract(
@@ -219,12 +238,14 @@ class GeminiExtractor:
 
         started = time.monotonic()
         try:
-            response = await self._generate(contents, config)
+            response = await self._generate(contents, config, options.timeout_seconds or self.timeout_seconds)
             input_tokens, output_tokens = _usage(response)
             log.tokens(input_tokens, output_tokens)
             text = self._response_text(response)
             parsed = parse_output(text, declared_type)
         except (ExtractionError, ProviderUnavailableError) as ex:
+            ex.input_tokens = log.entry["input_tokens"]
+            ex.output_tokens = log.entry["output_tokens"]
             log.emit(started, ex)
             raise
 
@@ -243,6 +264,12 @@ class GeminiExtractor:
             pages_sent=pages_sent,
             pages=[p.pages for p in prepared],
         )
+
+
+def _enum_name(value: Any) -> str | None:
+    if value is None:
+        return None
+    return getattr(value, "name", None) or str(value)
 
 
 def _usage(response: Any) -> tuple[int, int]:
@@ -289,6 +316,9 @@ class CallLog:
                 "provider_unavailable" if isinstance(error, ProviderUnavailableError) else "extraction_error"
             )
             self.entry["status_code"] = getattr(error, "status_code", None)
+            self.entry["error_class"] = str(getattr(error, "error_class", ProviderErrorClass.TRANSIENT))
+            self.entry["provider_status"] = getattr(error, "provider_status", None)
+            self.entry["provider_reason"] = getattr(error, "provider_reason", None)
             logger.warning("document_extraction_call %s", json.dumps(self.entry))
         return duration_ms
 
