@@ -42,6 +42,9 @@ class TestDocumentRegistry:
         assert is_valid_for_entity("ine", "driver") is True
         assert is_valid_for_entity("ine", "guarantor") is True
         assert is_valid_for_entity("driver_license", "driver") is True
+        assert is_valid_for_entity("ine", "associate") is True
+        assert is_valid_for_entity("driver_license", "associate") is True
+        assert is_valid_for_entity("tax_status_certificate", "associate") is True
 
     def test_is_valid_for_entity_rejects_incompatible(self):
         assert is_valid_for_entity("ine", "car") is False

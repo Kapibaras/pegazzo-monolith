@@ -2,7 +2,8 @@
   "name": "driver_license",
   "label_es": "Licencia de conducir",
   "allowed_entity_types": [
-    "driver"
+    "driver",
+    "associate"
   ],
   "has_expiry": true,
   "ai_analyzable": true,
