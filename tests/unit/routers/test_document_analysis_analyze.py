@@ -1,0 +1,782 @@
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+import pytest
+from botocore.exceptions import ClientError
+
+from app.documents.extraction import get_document_extractor
+from app.documents.extraction.base import ExtractionResult
+from app.documents.extraction.errors import (
+    ExtractionError,
+    InputTooLargeError,
+    ProviderErrorClass,
+    ProviderUnavailableError,
+)
+from app.documents.extraction.retry import ExtractionRun
+from app.documents.quality import QualityResult, get_quality_gate
+from app.documents.validation import validate_level1
+from app.enum.document import AnalysisEntityType, AnalysisStatus, ExpirySource
+from app.main import app
+from app.models.car import Car
+from app.models.document_analysis import DocumentAnalysis
+from app.services.document_analysis import entity_loader
+from app.storage.r2 import DownloadedDocument, StoredObject
+
+URL = "/pegazzo/management/documents/analysis"
+RETRIES = "app.services.document_analysis.extract_with_retries"
+HEAD = "app.services.document_analysis.r2.head_document"
+DOWNLOAD = "app.services.document_analysis.r2.download_document"
+ETAG = '"etag-of-the-analyzed-read"'
+VIN = "MR2BF8C30P0014382"
+CIRCULATION_CARD = {
+    "document_type": "TARJETA DE CIRCULACION",
+    "owner_name": "FLORES RUIZ GABRIELA",
+    "owner_given_name": "GABRIELA",
+    "owner_surnames": "FLORES RUIZ",
+    "plate": "SMU-123-A",
+    "vin": VIN,
+    "engine_number": "2NR1234567",
+    "brand": "TOYOTA",
+    "model_line": "YARIS",
+    "year": "2023",
+    "passengers": "5",
+    "validity": "15/03/2027",
+}
+INE = {
+    "document_type": "CREDENCIAL PARA VOTAR",
+    "full_name": "HERNANDEZ GARCIA GLORIA",
+    "first_surname": "HERNANDEZ",
+    "second_surname": "GARCIA",
+    "given_name": "GLORIA",
+    "curp": "HEGG560427MVZRRL04",
+    "clave_elector": "HRGRGL56042730M800",
+    "date_of_birth": "27/04/1956",
+    "expiry_year": "2033",
+    "gender": "M",
+}
+INSURANCE_POLICY = {
+    "insurer": "QUALITAS COMPAÑIA DE SEGUROS, S.A. DE C.V.",
+    "policy_number": "EM 44238637",
+    "coverage_start": "01/03/2024",
+    "coverage_end": "01/03/2025",
+    "vin": "3N1CN8AE5RL123456",
+    "plates": "SMU123A",
+}
+
+
+def _extraction(fields, detected_type, unreadable=()):
+    return ExtractionResult(
+        detected_type=detected_type,
+        issuing_state=None,
+        expiry_source=ExpirySource.PRINTED,
+        fields=fields,
+        unreadable_fields=list(unreadable),
+        model_version="gemini-3.6-flash",
+        input_tokens=2000,
+        output_tokens=500,
+        estimated_cost=0.0034,
+        duration_ms=9000,
+        pages_sent=1,
+    )
+
+
+def _run(result=None, error=None, attempts=1):
+    return ExtractionRun(
+        result=result,
+        error=error,
+        attempts=attempts,
+        input_tokens=2000 * attempts,
+        output_tokens=500,
+        estimated_cost=0.0034,
+        duration_ms=9000,
+    )
+
+
+def _analysis(client, declared_type="circulation_card", files=1, owner="testuser", **kwargs):
+    analysis_id = uuid4()
+    analysis = DocumentAnalysis(
+        id=analysis_id,
+        declared_type=declared_type,
+        files=[
+            {"key": f"tmp/analysis/{analysis_id}/{index}.jpg", "content_type": "image/jpeg", "size": 100}
+            for index in range(files)
+        ],
+        status=kwargs.pop("status", AnalysisStatus.UPLOADED.value),
+        created_by=owner,
+        attempts=kwargs.pop("attempts", 0),
+        **kwargs,
+    )
+    return client.document_analysis_repo.create(analysis)
+
+
+def _body(analysis, entity_type="car", **extra):
+    return {
+        "analysis_id": str(analysis.id),
+        "declared_type": analysis.declared_type,
+        "entity_type": entity_type,
+        **extra,
+    }
+
+
+def _stored_level1(fields, declared_type):
+    return validate_level1(_extraction(fields, declared_type), declared_type).to_dict()
+
+
+@pytest.fixture
+def storage():
+    with (
+        patch(HEAD, return_value=StoredObject(size=100, content_type="image/jpeg", etag=ETAG)) as head,
+        patch(DOWNLOAD, return_value=DownloadedDocument(data=b"image-bytes", etag=ETAG)) as download,
+    ):
+        yield head, download
+
+
+@pytest.fixture
+def provider():
+    state = {"runs": [], "calls": []}
+
+    async def fake(_extractor, files, declared_type, *, analysis_id):
+        state["calls"].append({"files": files, "declared_type": declared_type, "analysis_id": analysis_id})
+        return state["runs"].pop(0)
+
+    with patch(RETRIES, new=fake):
+        yield state
+
+
+@pytest.mark.usefixtures("storage")
+class TestAcceptable:
+    """200 with the form prefill."""
+
+    def test_circulation_card(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        provider["runs"].append(_run(_extraction(CIRCULATION_CARD, "circulation_card")))
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["analysis_id"] == str(analysis.id)
+        assert data["detected_type"] == "circulation_card"
+        assert data["prefill"]["plate"] == "SMU123A"
+        assert data["prefill"]["vin"] == VIN
+        assert data["fields"]["vin"] == {"value": VIN, "check": "pass"}
+        assert data["expiry_date"] == "2027-03-15"
+        assert data["warnings"] == []
+        assert "manual_entry_allowed" not in data
+
+    def test_persists_every_column(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        provider["runs"].append(_run(_extraction(CIRCULATION_CARD, "circulation_card")))
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert stored.status == AnalysisStatus.ANALYZED.value
+        assert stored.reason is None
+        assert stored.detected_type == "circulation_card"
+        assert stored.extracted_fields["vin"] == {"value": VIN, "check": "pass"}
+        assert stored.prefill["plate"] == "SMU123A"
+        assert stored.prefill["expiry_date"] == "2027-03-15"
+        assert stored.model_version == "gemini-3.6-flash"
+        assert (stored.input_tokens, stored.output_tokens, stored.estimated_cost) == (2000, 500, 0.0034)
+        assert stored.duration_ms == 9000
+        assert stored.attempts == 1
+        assert stored.analysis_started_at is not None
+        assert stored.analyzed_at is not None
+        assert stored.result["status_code"] == 200
+        assert stored.result["body"] == response.json()
+        assert stored.result["unreadable_fields"] == []
+        assert stored.result["level1"]["fields"]["vin"]["check"] == "pass"
+
+    def test_stores_the_etag_of_the_analyzed_read(self, authorized_client, provider, storage):
+        _, download = storage
+        analysis = _analysis(authorized_client)
+        provider["runs"].append(_run(_extraction(CIRCULATION_CARD, "circulation_card")))
+
+        authorized_client.post(URL, json=_body(analysis))
+
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert stored.files[0]["etag"] == ETAG
+        download.assert_called_once_with(analysis.files[0]["key"])
+
+    def test_ine_with_two_files_for_a_driver(self, authorized_client, provider, storage):
+        _, download = storage
+        analysis = _analysis(authorized_client, "ine", files=2)
+        provider["runs"].append(_run(_extraction(INE, "ine")))
+
+        response = authorized_client.post(URL, json=_body(analysis, "driver"))
+
+        assert response.status_code == 200
+        assert response.json()["prefill"]["identification_number"] == "HEGG560427MVZRRL04"
+        assert download.call_count == 2
+        assert len(provider["calls"][0]["files"]) == 2
+        assert provider["calls"][0]["analysis_id"] == str(analysis.id)
+
+    def test_ine_for_an_associate(self, authorized_client, provider):
+        analysis = _analysis(authorized_client, "ine", files=2)
+        provider["runs"].append(_run(_extraction(INE, "ine")))
+
+        response = authorized_client.post(URL, json=_body(analysis, "associate"))
+
+        assert response.status_code == 200
+        prefill = response.json()["prefill"]
+        assert prefill["curp"] == "HEGG560427MVZRRL04"
+        assert prefill["birth_date"] == "1956-04-27"
+
+    def test_admin_can_analyze(self, admin_authorized_client, provider):
+        analysis = _analysis(admin_authorized_client, owner="adminuser")
+        provider["runs"].append(_run(_extraction(CIRCULATION_CARD, "circulation_card")))
+
+        response = admin_authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 200
+
+
+@pytest.mark.usefixtures("storage")
+class TestNotAcceptable:
+    """422 without prefill."""
+
+    def test_wrong_document(self, authorized_client, provider):
+        analysis = _analysis(authorized_client, "ine")
+        provider["runs"].append(_run(_extraction(INE, "circulation_card")))
+
+        response = authorized_client.post(URL, json=_body(analysis, "driver"))
+
+        assert response.status_code == 422
+        data = response.json()
+        assert data["code"] == "analysis_rejected"
+        assert data["reason"] == "wrong_document"
+        assert data["manual_entry_allowed"] is False
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert stored.status == AnalysisStatus.REJECTED.value
+        assert stored.reason == "wrong_document"
+        assert stored.prefill is None
+        assert "manual_entry_allowed" not in stored.result["body"]
+
+    def test_missing_key_fields(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        provider["runs"].append(_run(_extraction({**CIRCULATION_CARD, "vin": None}, "circulation_card")))
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 422
+        assert response.json()["reason"] == "missing_key_fields"
+        assert response.json()["fields"] == ["vin"]
+        assert response.json()["manual_entry_allowed"] is True
+
+    def test_validation_failed(self, authorized_client, provider):
+        analysis = _analysis(authorized_client, "ine")
+        provider["runs"].append(_run(_extraction({**INE, "curp": "HEGG560427MVZRRL0X"}, "ine")))
+
+        response = authorized_client.post(URL, json=_body(analysis, "driver"))
+
+        assert response.status_code == 422
+        assert response.json()["reason"] == "validation_failed"
+        assert "curp" in response.json()["fields"]
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ExtractionError("Provider rejected the request (400)", 400, ProviderErrorClass.INPUT),
+            InputTooLargeError("The files add up to too many bytes"),
+            ExtractionError("The PDF cannot be read"),
+        ],
+    )
+    def test_unreadable_file(self, authorized_client, provider, error):
+        analysis = _analysis(authorized_client)
+        provider["runs"].append(_run(error=error))
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 422
+        assert response.json()["reason"] == "unreadable"
+        assert response.json()["manual_entry_allowed"] is True
+        assert authorized_client.document_analysis_repo.analyses[analysis.id].status == AnalysisStatus.REJECTED.value
+
+    def test_safety_block(self, authorized_client, provider, caplog):
+        analysis = _analysis(authorized_client, "ine")
+        error = ExtractionError("blocked", error_class=ProviderErrorClass.CONTENT_BLOCKED, provider_reason="SPII")
+        provider["runs"].append(_run(error=error))
+        caplog.set_level(logging.INFO)
+
+        response = authorized_client.post(URL, json=_body(analysis, "driver"))
+
+        assert response.status_code == 422
+        assert response.json()["reason"] == "document_not_processable"
+        assert response.json()["manual_entry_allowed"] is True
+        [record] = [r for r in caplog.records if r.getMessage().startswith("document_analysis ")]
+        assert record.levelno == logging.WARNING
+        assert json.loads(record.getMessage().removeprefix("document_analysis "))["provider_reason"] == "SPII"
+
+    def test_quality_gate_rejection(self, authorized_client, provider):
+        class BlurryGate:
+            def check(self, data, _content_type, _declared_type):
+                return QualityResult(data=data, reasons=["blurry"])
+
+        app.dependency_overrides[get_quality_gate] = BlurryGate
+        analysis = _analysis(authorized_client)
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 422
+        assert response.json()["reason"] == "blurry"
+        assert response.json()["fields"] == []
+        assert provider["calls"] == []
+
+
+@pytest.mark.usefixtures("storage")
+class TestUnavailable:
+    """503 after the retry budget, or when the provider cannot serve the request."""
+
+    def test_provider_down_owner(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        provider["runs"].append(_run(error=ProviderUnavailableError("Provider unavailable (503)", 503), attempts=3))
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 503
+        assert response.json()["code"] == "provider_unavailable"
+        assert response.json()["manual_entry_allowed"] is True
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert stored.status == AnalysisStatus.FAILED.value
+        assert stored.reason == "provider_unavailable"
+        assert stored.input_tokens == 6000
+
+    def test_provider_down_admin(self, admin_authorized_client, provider):
+        analysis = _analysis(admin_authorized_client, owner="adminuser")
+        provider["runs"].append(_run(error=ProviderUnavailableError("Provider unavailable (503)", 503)))
+
+        response = admin_authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 503
+        assert response.json()["manual_entry_allowed"] is False
+
+    @pytest.mark.parametrize(
+        ("error_class", "code", "alert"),
+        [
+            (ProviderErrorClass.QUOTA_OR_BILLING, "ai_service_unavailable", "ai_provider_quota_or_billing"),
+            (ProviderErrorClass.CONFIGURATION, "ai_service_unavailable", "ai_provider_configuration"),
+            (ProviderErrorClass.OUTPUT_LIMIT, "extraction_failed", "ai_provider_output_limit"),
+        ],
+    )
+    def test_failures_that_page_ops(self, authorized_client, provider, caplog, error_class, code, alert):
+        analysis = _analysis(authorized_client)
+        error = ExtractionError("no", 429, error_class, provider_status="RESOURCE_EXHAUSTED", provider_reason="q")
+        provider["runs"].append(_run(error=error))
+        caplog.set_level(logging.INFO)
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 503
+        assert response.json()["code"] == code
+        assert response.json()["manual_entry_allowed"] is True
+        [record] = [r for r in caplog.records if r.getMessage().startswith("document_analysis ")]
+        entry = json.loads(record.getMessage().removeprefix("document_analysis "))
+        assert record.levelno == logging.ERROR
+        assert entry["alert"] == alert
+        assert entry["provider_code"] == 429
+        assert entry["provider_status"] == "RESOURCE_EXHAUSTED"
+
+    def test_failed_analysis_is_analyzed_again(self, authorized_client, provider):
+        analysis = _analysis(authorized_client, status=AnalysisStatus.FAILED.value, attempts=1)
+        provider["runs"].append(_run(_extraction(CIRCULATION_CARD, "circulation_card")))
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 200
+        assert authorized_client.document_analysis_repo.analyses[analysis.id].attempts == 2
+
+    def test_re_analysis_cap(self, authorized_client, provider):
+        analysis = _analysis(authorized_client, status=AnalysisStatus.FAILED.value, attempts=3)
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "analysis_attempts_exceeded"
+        assert response.json()["manual_entry_allowed"] is True
+        assert provider["calls"] == []
+
+
+class TestStoredResult:
+    """A finished analysis is answered from storage."""
+
+    def test_stored_200_without_calling_the_provider(self, authorized_client, provider):
+        body = {"analysis_id": "x", "prefill": {"plate": "SMU123A"}}
+        analysis = _analysis(
+            authorized_client,
+            status=AnalysisStatus.ANALYZED.value,
+            result={"status_code": 200, "body": body},
+        )
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 200
+        assert response.json() == body
+        assert provider["calls"] == []
+
+    def test_stored_422_recomputes_manual_entry_for_the_caller(self, admin_authorized_client, provider):
+        body = {"detail": "x", "code": "analysis_rejected", "reason": "missing_key_fields", "fields": ["vin"]}
+        analysis = _analysis(
+            admin_authorized_client,
+            owner="adminuser",
+            status=AnalysisStatus.REJECTED.value,
+            reason="missing_key_fields",
+            result={"status_code": 422, "body": body},
+        )
+
+        response = admin_authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 422
+        assert response.json() == {**body, "manual_entry_allowed": False}
+        assert provider["calls"] == []
+
+    def test_consumed(self, authorized_client):
+        analysis = _analysis(authorized_client, status=AnalysisStatus.CONSUMED.value)
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "analysis_consumed"
+
+    def test_in_progress(self, authorized_client):
+        analysis = _analysis(
+            authorized_client,
+            status=AnalysisStatus.ANALYZING.value,
+            analysis_started_at=datetime.now(UTC),
+        )
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "analysis_in_progress"
+
+    @pytest.mark.usefixtures("storage")
+    def test_stale_claim_is_claimed_again(self, authorized_client, provider):
+        analysis = _analysis(
+            authorized_client,
+            status=AnalysisStatus.ANALYZING.value,
+            analysis_started_at=datetime.now(UTC) - timedelta(minutes=5),
+            attempts=1,
+        )
+        provider["runs"].append(_run(_extraction(CIRCULATION_CARD, "circulation_card")))
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 200
+        assert authorized_client.document_analysis_repo.analyses[analysis.id].attempts == 2
+
+    @pytest.mark.usefixtures("storage")
+    def test_claim_lost_to_another_request(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+
+        with patch.object(authorized_client.document_analysis_repo, "claim", return_value=False):
+            response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "analysis_in_progress"
+        assert provider["calls"] == []
+
+
+class TestPreconditions:
+    """400 / 403 / 404 before anything is downloaded."""
+
+    def test_unknown_analysis(self, authorized_client):
+        response = authorized_client.post(
+            URL,
+            json={"analysis_id": str(uuid4()), "declared_type": "ine", "entity_type": "driver"},
+        )
+
+        assert response.status_code == 404
+        assert response.json()["code"] == "analysis_not_found"
+
+    def test_analysis_of_another_user(self, authorized_client):
+        analysis = _analysis(authorized_client, owner="someoneelse")
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 404
+
+    def test_declared_type_mismatch(self, authorized_client):
+        analysis = _analysis(authorized_client)
+
+        response = authorized_client.post(URL, json={**_body(analysis), "declared_type": "invoice"})
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "declared_type_mismatch"
+
+    def test_type_not_analyzable(self, authorized_client):
+        analysis = _analysis(authorized_client, "plates")
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "document_type_not_analyzable"
+
+    def test_type_without_extraction_fields_yet(self, authorized_client):
+        analysis = _analysis(authorized_client, "driver_license")
+
+        response = authorized_client.post(URL, json=_body(analysis, "driver"))
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "document_type_not_analyzable"
+
+    def test_type_not_allowed_for_the_entity(self, authorized_client):
+        analysis = _analysis(authorized_client, "tax_status_certificate")
+
+        response = authorized_client.post(URL, json=_body(analysis, "driver"))
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "document_type_not_allowed"
+
+    def test_unknown_entity_type(self, authorized_client):
+        analysis = _analysis(authorized_client)
+
+        response = authorized_client.post(URL, json=_body(analysis, "garage"))
+
+        assert response.status_code == 422
+
+    def test_expired_file(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+
+        with patch(HEAD, return_value=None):
+            response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "analysis_file_missing"
+        assert provider["calls"] == []
+
+    def test_content_type_mismatch(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+
+        with patch(HEAD, return_value=StoredObject(size=100, content_type="application/pdf", etag=ETAG)):
+            response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "analysis_file_invalid"
+        assert provider["calls"] == []
+
+    @pytest.mark.usefixtures("storage")
+    def test_entity_not_found(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+
+        response = authorized_client.post(URL, json=_body(analysis, entity_id="CAR-404"))
+
+        assert response.status_code == 404
+        assert response.json()["code"] == "entity_not_found"
+        assert provider["calls"] == []
+
+    def test_employee_forbidden(self, employee_authorized_client):
+        analysis = _analysis(employee_authorized_client, owner="employeeuser")
+
+        response = employee_authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 403
+
+    def test_too_many_related_analyses(self, authorized_client):
+        analysis = _analysis(authorized_client)
+
+        response = authorized_client.post(
+            URL,
+            json=_body(analysis, related_analysis_ids=[str(uuid4()) for _ in range(11)]),
+        )
+
+        assert response.status_code == 422
+
+
+@pytest.mark.usefixtures("storage")
+class TestRegistrationContext:
+    """Related analyses and the existing entity are cross-checked."""
+
+    def _card(self, client, **kwargs):
+        return _analysis(
+            client,
+            status=kwargs.pop("status", AnalysisStatus.ANALYZED.value),
+            analyzed_at=datetime.now(UTC),
+            result={"status_code": 200, "body": {}, "level1": _stored_level1(CIRCULATION_CARD, "circulation_card")},
+            **kwargs,
+        )
+
+    @staticmethod
+    def _codes(response):
+        return {(w["code"], w.get("field")) for w in response.json()["warnings"]}
+
+    def test_related_card_produces_a_cross_check_warning(self, authorized_client, provider):
+        card = self._card(authorized_client)
+        policy = _analysis(authorized_client, "insurance_policy")
+        provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
+
+        response = authorized_client.post(URL, json=_body(policy, related_analysis_ids=[str(card.id)]))
+
+        assert response.status_code == 200
+        assert ("cross_check_conflict", "vin") in self._codes(response)
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [{"owner": "someoneelse"}, {"status": AnalysisStatus.REJECTED.value}, {"status": AnalysisStatus.CONSUMED.value}],
+    )
+    def test_foreign_or_unusable_related_analyses_are_ignored(self, authorized_client, provider, kwargs):
+        card = self._card(authorized_client, **kwargs)
+        policy = _analysis(authorized_client, "insurance_policy")
+        provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
+
+        response = authorized_client.post(
+            URL,
+            json=_body(policy, related_analysis_ids=[str(card.id), str(uuid4()), str(policy.id)]),
+        )
+
+        assert response.status_code == 200
+        assert ("cross_check_conflict", "vin") not in self._codes(response)
+
+    def test_most_recent_related_analysis_of_a_type_wins(self, authorized_client, provider):
+        old = self._card(authorized_client)
+        old.analyzed_at = datetime.now(UTC) - timedelta(hours=1)
+        new = self._card(authorized_client)
+        new.result["level1"] = _stored_level1({**CIRCULATION_CARD, "vin": "3N1CN8AE5RL123456"}, "circulation_card")
+        policy = _analysis(authorized_client, "insurance_policy")
+        provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
+
+        response = authorized_client.post(
+            URL,
+            json=_body(policy, related_analysis_ids=[str(new.id), str(old.id)]),
+        )
+
+        assert ("cross_check_conflict", "vin") not in self._codes(response)
+
+    def test_existing_car_is_cross_checked(self, authorized_client, provider):
+        authorized_client.car_repo.cars.append(Car(id="CAR-1", vin=VIN, plate="SMU123A"))
+        policy = _analysis(authorized_client, "insurance_policy")
+        provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
+
+        response = authorized_client.post(URL, json=_body(policy, entity_id="CAR-1"))
+
+        assert response.status_code == 200
+        assert ("cross_check_conflict", "vin") in self._codes(response)
+
+
+@pytest.mark.usefixtures("storage")
+class TestRetriesEndToEnd:
+    """The real retry helper with a fake extractor."""
+
+    def test_504_then_success_is_recovered(self, authorized_client):
+        class FlakyExtractor:
+            def __init__(self):
+                self.options = []
+
+            async def extract(self, _files, _declared_type, options=None):
+                self.options.append(options)
+                if len(self.options) == 1:
+                    raise ProviderUnavailableError("Provider unavailable (504)", 504)
+                return _extraction(CIRCULATION_CARD, "circulation_card")
+
+        extractor = FlakyExtractor()
+        app.dependency_overrides[get_document_extractor] = lambda: extractor
+        analysis = _analysis(authorized_client)
+
+        with patch("app.documents.extraction.retry.ExtractionConfig.RETRY_WAITS", (0.0, 0.0)):
+            response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 200
+        assert [o.attempt for o in extractor.options] == [1, 2]
+        assert authorized_client.document_analysis_repo.analyses[analysis.id].attempts == 1
+
+
+@pytest.mark.usefixtures("storage")
+class TestLogging:
+    """One structured line per request, without document data."""
+
+    def test_line_has_steps_and_no_values(self, authorized_client, provider, caplog):
+        analysis = _analysis(authorized_client)
+        provider["runs"].append(_run(_extraction(CIRCULATION_CARD, "circulation_card")))
+        caplog.set_level(logging.INFO)
+
+        authorized_client.post(URL, json=_body(analysis))
+
+        [record] = [r for r in caplog.records if r.getMessage().startswith("document_analysis ")]
+        entry = json.loads(record.getMessage().removeprefix("document_analysis "))
+        assert entry["outcome"] == "analyzed"
+        assert entry["status_code"] == 200
+        assert entry["attempts"] == 1
+        assert set(entry["steps_ms"]) == {"preconditions", "download", "quality", "extraction", "validation", "persist"}
+        assert VIN not in record.getMessage()
+        assert "SMU" not in record.getMessage()
+
+    def test_unexpected_error_marks_the_analysis_failed(self, authorized_client):
+        analysis = _analysis(authorized_client)
+
+        with (
+            patch(RETRIES, side_effect=RuntimeError("boom")),
+            pytest.raises(RuntimeError),
+        ):
+            authorized_client.post(URL, json=_body(analysis))
+
+        assert authorized_client.document_analysis_repo.analyses[analysis.id].status == AnalysisStatus.FAILED.value
+
+
+class TestDownload:
+    """A file that disappears between the checks and the download."""
+
+    def test_missing_on_download(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        missing = ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+
+        with (
+            patch(HEAD, return_value=StoredObject(size=100, content_type="image/jpeg", etag=ETAG)),
+            patch(DOWNLOAD, side_effect=missing),
+        ):
+            response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "analysis_file_missing"
+        assert authorized_client.document_analysis_repo.analyses[analysis.id].status == AnalysisStatus.FAILED.value
+        assert provider["calls"] == []
+
+    def test_other_storage_errors_propagate(self, authorized_client):
+        analysis = _analysis(authorized_client)
+        denied = ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
+
+        with (
+            patch(HEAD, return_value=StoredObject(size=100, content_type="image/jpeg", etag=ETAG)),
+            patch(DOWNLOAD, side_effect=denied),
+            pytest.raises(ClientError),
+        ):
+            authorized_client.post(URL, json=_body(analysis))
+
+
+class TestEntityLoader:
+    """Lookup of the existing entity per form."""
+
+    @staticmethod
+    def _loader():
+        car_repository, driver_repository, guarantor_repository = Mock(), Mock(), Mock()
+        return entity_loader(car_repository, driver_repository, guarantor_repository), (
+            car_repository,
+            driver_repository,
+            guarantor_repository,
+        )
+
+    def test_car_and_driver(self):
+        load, (cars, drivers, _) = self._loader()
+
+        load(AnalysisEntityType.CAR, "CAR-1")
+        load(AnalysisEntityType.DRIVER, "CD-1")
+
+        cars.get_by_id.assert_called_once_with("CAR-1")
+        drivers.get_by_id.assert_called_once_with("CD-1")
+
+    def test_guarantor_and_associate_use_numeric_ids(self):
+        load, (cars, _, guarantors) = self._loader()
+
+        load(AnalysisEntityType.GUARANTOR, "7")
+        load(AnalysisEntityType.ASSOCIATE, "3")
+
+        guarantors.get_by_id.assert_called_once_with(7)
+        cars.get_associate_by_id.assert_called_once_with(3)
+
+    @pytest.mark.parametrize("entity_type", [AnalysisEntityType.GUARANTOR, AnalysisEntityType.ASSOCIATE])
+    def test_non_numeric_id_is_not_found(self, entity_type):
+        load, _ = self._loader()
+
+        assert load(entity_type, "abc") is None
