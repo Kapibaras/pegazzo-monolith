@@ -22,6 +22,33 @@ class DocumentAnalysisRepositoryMock:
         self.analyses[analysis.id] = analysis
         return analysis
 
+    def get(self, analysis_id: UUID) -> DocumentAnalysis | None:
+        """Return the stored analysis."""
+        return self.analyses.get(analysis_id)
+
+    def get_many(self, analysis_ids: list[UUID]) -> list[DocumentAnalysis]:
+        """Return the stored analyses with the given ids."""
+        return [self.analyses[i] for i in analysis_ids if i in self.analyses]
+
+    def claim(self, analysis_id: UUID, now: datetime, stale_before: datetime) -> bool:
+        """Mark the analysis as analyzing when it is claimable."""
+        analysis = self.analyses.get(analysis_id)
+        if analysis is None:
+            return False
+        started = analysis.analysis_started_at
+        stale = analysis.status == AnalysisStatus.ANALYZING.value and started is not None and started < stale_before
+        if analysis.status not in {AnalysisStatus.UPLOADED.value, AnalysisStatus.FAILED.value} and not stale:
+            return False
+        analysis.status = AnalysisStatus.ANALYZING.value
+        analysis.analysis_started_at = now
+        analysis.attempts = (analysis.attempts or 0) + 1
+        return True
+
+    def save(self, analysis: DocumentAnalysis) -> DocumentAnalysis:
+        """Store the analysis."""
+        self.analyses[analysis.id] = analysis
+        return analysis
+
     def get_many_for_update(self, analysis_ids: list[UUID]) -> dict[UUID, DocumentAnalysis]:
         """Return the stored analyses with the given ids."""
         return {i: self.analyses[i] for i in analysis_ids if i in self.analyses}
