@@ -182,14 +182,16 @@ Document analysis calls Gemini **synchronously inside the API request** (no Cele
 |---|---|---|---|---|
 | `GOOGLE_API_KEY` | Google AI Studio API key for Gemini | — (required outside `LOCAL`) | **Yes** | Local `.env` · Dokploy dev/staging/prod → **API service** |
 | `GEMINI_MODEL` | Gemini model used for extraction | `gemini-3.6-flash` | No | Local `.env` · Dokploy → API service |
-| `GEMINI_TIMEOUT_SECONDS` | Timeout for a single provider call | `20` | No | Local `.env` · Dokploy → API service |
+| `GEMINI_TIMEOUT_SECONDS` | Timeout for a single provider call (at least 10: the provider rejects shorter deadlines) | `30` | No | Local `.env` · Dokploy → API service |
 | `AI_MAX_DOCUMENT_BYTES` | Max size of each file sent to analysis; same as the frontend upload limit (provisional, final value in PGZ-187) | `15728640` (15 MB) | No | Local `.env` · Dokploy → API service |
-| `AI_RETRY_BUDGET_SECONDS` | Total retry budget within one request (must be `>= GEMINI_TIMEOUT_SECONDS`) | `20` | No | Local `.env` · Dokploy → API service |
+| `AI_RETRY_BUDGET_SECONDS` | Total time for every attempt of one analysis, waits included (must be `>= GEMINI_TIMEOUT_SECONDS`) | `55` | No | Local `.env` · Dokploy → API service |
+| `AI_MAX_CONCURRENT_CALLS` | Provider calls running at the same time per process; waiting for a slot counts toward the budget | `4` | No | Local `.env` · Dokploy → API service |
+| `AI_MAX_ANALYSIS_RUNS` | Runs of one analysis before `409 analysis_attempts_exceeded` | `3` | No | Local `.env` · Dokploy → API service |
 
 > [!IMPORTANT]
 > `GOOGLE_API_KEY` lives **only on the backend API service**. Do not add it to the Celery worker or beat, never log it, and never return it in `/health` or error responses.
 
-Timeout chain that must hold: `GEMINI_TIMEOUT_SECONDS` <= `AI_RETRY_BUDGET_SECONDS` < proxy timeout (Traefik/Dokploy, manual check).
+Timeout chain that must hold: `GEMINI_TIMEOUT_SECONDS` <= `AI_RETRY_BUDGET_SECONDS` < proxy timeout (Traefik/Dokploy and the dashboard server route, manual check in PGZ-167). With the defaults the worst case of one request is about 57 s; staging and production set these variables explicitly, so new defaults apply only after the Dokploy values change.
 
 ---
 
@@ -200,8 +202,9 @@ Registration documents are uploaded and analyzed **before** the car, driver or a
 ### Lifecycle of an analysis (`document_analysis`)
 
 ```
-uploaded ──analysis (PGZ-124)──> analyzed | rejected | failed ──section saved──> consumed
-uploaded ──section saved (evidence-only types, e.g. plates)──────────────────> consumed
+uploaded ──analysis (PGZ-124)──> analyzing ──> analyzed | rejected | failed ──section saved──> consumed
+failed ──analysis again (up to AI_MAX_ANALYSIS_RUNS runs)──> analyzing
+uploaded ──section saved (evidence-only types, e.g. plates)──────────────────────────────> consumed
 ```
 
 1. `POST /pegazzo/management/documents/analysis/upload-url` (`OWNER`, `ADMIN`) validates the declared type, the number of files, the content types and the sizes (max 15 MB, `DocumentConfig.MAX_FILE_BYTES`), creates the row with `status = uploaded` and returns one presigned PUT per file (`Content-Type` and `Content-Length` are signed, URLs expire after 1 hour).
@@ -222,7 +225,7 @@ An `analysis_id` is only usable by the user who created it; another user gets `4
 
 ### Error codes
 
-Errors keep the `{ "detail": "..." }` shape and add a stable `code` the frontend can rely on: `document_type_not_allowed`, `too_many_files`, `unsupported_content_type`, `empty_file`, `file_too_large`, `analysis_not_found`, `analysis_consumed`, `analysis_not_analyzed`, `analysis_file_missing`, `analysis_file_changed`, `analysis_duplicated`, `manual_entry_requires_owner`, `manual_entry_not_allowed`.
+Errors keep the `{ "detail": "..." }` shape and add a stable `code` the frontend can rely on: `document_type_not_allowed`, `too_many_files`, `unsupported_content_type`, `empty_file`, `file_too_large`, `analysis_not_found`, `analysis_consumed`, `analysis_not_analyzed`, `analysis_file_missing`, `analysis_file_changed`, `analysis_duplicated`, `manual_entry_requires_owner`, `manual_entry_not_allowed`. The analysis endpoint adds the codes listed in its section below.
 
 ### Calling the promotion from a section endpoint
 
@@ -257,6 +260,80 @@ Rules enforced by the promotion: analyzable types need `status = analyzed`; evid
 
 ---
 
+## 📨 Document analysis endpoint (PGZ-124)
+
+`POST /pegazzo/management/documents/analysis` (`OWNER`, `ADMIN`; `EMPLOYEE` → `403`) analyzes an uploaded document **within the request** and returns the data that pre-fills the registration form.
+
+```json
+{ "analysis_id": "b7c1...", "declared_type": "ine", "entity_type": "driver", "entity_id": null, "related_analysis_ids": [] }
+```
+
+- `entity_type` (required: `car`, `driver`, `associate`, `guarantor`) is the form the document fills; the same INE maps to different fields for a driver and for an associate. The declared type must be allowed for it in the registry (`allowed_entity_types`).
+- `entity_id` (optional): an existing entity whose saved data is cross-checked (later sections). Unknown → `404 entity_not_found`.
+- `related_analysis_ids` (optional, at most 10): other analyses of the same registration, created by the caller and `analyzed`; their stored level-1 results are the level-2 `siblings`. Unknown, foreign, consumed, rejected or not analyzed ids are ignored (logged). For two analyses of the same type the most recent wins.
+
+### Pipeline
+
+1. Preconditions: the analysis exists and belongs to the caller, the declared type matches the upload and has extraction fields, the type is allowed for `entity_type`, and every file is in the temporary area with its declared content type and size (`head_document`).
+2. State: `analyzed` / `rejected` → the stored response (same status and body) without calling the provider; `consumed` → `409`; `analyzing` → `409 analysis_in_progress` (a claim older than 2 min is stale and claimed again); `failed` after `AI_MAX_ANALYSIS_RUNS` runs → `409 analysis_attempts_exceeded`.
+3. Claim: an atomic conditional update sets `analyzing`, `analysis_started_at` and `attempts + 1` and **commits**, so no lock is held during the provider call and two requests never pay twice.
+4. Download (`download_document`): the `etag` of each read is stored in `files[i].etag` (the promotion copies only that version).
+5. Quality gate (`QualityGate`, pass-through until PGZ-165): its first reason rejects the file (`422`).
+6. Extraction with `extract_with_retries` on the event loop (`anyio.from_thread.run`; the router stays sync).
+7. Level 1 + level 2 validation with the context; the insurer catalog comes from the insurance table.
+8. Persist and respond. `manual_entry_allowed` is computed for the caller on every response, never stored.
+
+### Retries and budget
+
+Each attempt waits at most `min(GEMINI_TIMEOUT_SECONDS, remaining budget)`; no attempt starts with less than 10 s left (the provider minimum deadline); at most 3 attempts; waits of 1 s and 2 s, or the provider `retry_after` when it fits. Only transient errors are retried. Tokens, cost and duration are the sum of every attempt of the run.
+
+| Case | Wait for the user |
+|---|---|
+| First attempt succeeds | ~12 s |
+| Fast `503`, then success | ~14 s |
+| Slow `504` (~30 s), then success | ~43 s |
+| Two slow `504`s → `503` | ~57 s (worst case) |
+
+### Responses
+
+| Status | When | Body |
+|---|---|---|
+| `200` | Acceptable document | `analysis_id`, `declared_type`, `detected_type`, `fields`, `prefill`, `warnings`, `expiry_date` |
+| `422` | Not acceptable (no prefill) | `detail`, `code: analysis_rejected`, `reason`, `fields`, `manual_entry_allowed` |
+| `503` | Could not be completed (the same id can be retried) | `detail`, `code`, `manual_entry_allowed` |
+| `409` | `analysis_consumed`, `analysis_in_progress`, `analysis_attempts_exceeded` (+ `manual_entry_allowed`) | `detail`, `code` |
+| `400` | `declared_type_mismatch`, `document_type_not_analyzable`, `document_type_not_allowed`, `analysis_file_missing`, `analysis_file_invalid` | `detail`, `code` |
+| `404` | `analysis_not_found`, `entity_not_found` | `detail`, `code` |
+
+`manual_entry_allowed` is `true` only for an `OWNER` and never when the reason is `wrong_document`.
+
+| Provider failure class | Analysis | Response | Ops |
+|---|---|---|---|
+| `transient` | `failed` | `503 provider_unavailable` | info |
+| `quota_or_billing` | `failed` | `503 ai_service_unavailable` | error log with `alert: ai_provider_quota_or_billing` |
+| `configuration` | `failed` | `503 ai_service_unavailable` | error log with `alert: ai_provider_configuration` |
+| `output_limit` | `failed` | `503 extraction_failed` | error log with `alert: ai_provider_output_limit` |
+| `input` | `rejected` | `422 unreadable` | info |
+| `content_blocked` | `rejected` | `422 document_not_processable` | warning log with the block reason |
+
+Level-2 rejections (`wrong_document`, `missing_key_fields`, `validation_failed`) and quality reasons (`low_resolution`, `blurry`, `too_dark`, `too_bright`) are `422` too.
+
+### Persistence
+
+`status`, `reason`, `detected_type`, `extracted_fields` (level-2 `fields`), `prefill` (form prefill plus `expiry_date`; `null` for a rejected document), `model_version`, `input_tokens`, `output_tokens`, `estimated_cost`, `duration_ms`, `analyzed_at`, `analysis_started_at`, `attempts` (runs) and `result` (the response body without `manual_entry_allowed`, `unreadable_fields` and the level-1 `to_dict()`). Raw model output and file contents are never stored.
+
+### Logging
+
+One line per request, `document_analysis {json}`: analysis id, declared and entity type, duration per step (`preconditions`, `download`, `quality`, `extraction`, `validation`, `persist`), attempts, outcome and status code; on provider errors also `error_class`, `provider_code`, `provider_status`, `provider_reason` and `alert`. Never extracted values, file contents, URLs or the key.
+
+### Frontend flow
+
+1. `POST .../analysis/upload-url` → PUT each file to its URL.
+2. `POST .../analysis` with the `analysis_id`, the slot type and the form's `entity_type` (and the ids already analyzed in the same registration). Abort after about 65 s; on `409 analysis_in_progress` wait a few seconds and call again with the same id; on `503` offer "retry" (same id) and, if `manual_entry_allowed`, the manual entry.
+3. Save the section with `analysis_ids` (or `manual_analysis_ids` for an owner's manual entry); the section promotes the analyses.
+
+---
+
 ## 🔎 Document extraction service (Gemini)
 
 `app/documents/extraction/` reads the files of one analysis and returns the type it sees plus the raw fields of the declared type. It is used by the synchronous analysis endpoint (PGZ-124); validation and prefill (PGZ-169/170/171) work on its output.
@@ -278,8 +355,9 @@ result.input_tokens, result.output_tokens, result.estimated_cost, result.duratio
 - Files are always sent **inline as bytes** (`Part.from_bytes`), never through the Files API (it keeps a copy at Google) and never as URLs. The quality gate (PGZ-165) returns normalized bytes, and PDFs are split before sending anyway.
 - Structured output: a response schema per type (every field a nullable string) plus `detected_type` (any `DocumentType` value or `unknown`), `issuing_state` and `expiry_source` (`printed` / `rule` / `none`). The prompt treats the declared type as a hint and tells the model never to invent dates.
 - Empty fields: a `None` value listed in `unreadable_fields` is printed but not legible (an extraction error); a `None` value not listed is not printed on the document (fine). The model cannot flag what it cannot see at all (a cut-off half), so validation (PGZ-170) must also treat an empty `expected_fields` entry as an error.
-- Errors (`errors.py`): `503`, `429`, other `5xx`, timeouts, connection errors and invalid provider responses (a body that is not valid JSON or has an unexpected shape) → `ProviderUnavailableError` (retryable; the endpoint retries within `AI_RETRY_BUDGET_SECONDS`). Other `4xx`, requests the SDK cannot build, blocked or truncated responses, model output that is not valid JSON and unreadable PDFs → `ExtractionError` (not retryable). **The service never sleeps or retries**; the SDK runs with its default "never retry" policy.
-- Call log: one line per provider call, `document_extraction_call {json}` with analysis id, declared and detected type, files, pages sent, model, attempt, duration, tokens, estimated cost and outcome. It never contains extracted values, file contents, URLs or the key.
+- Errors (`errors.py`, `classifier.py`): every provider error is classified from its HTTP code **and** its body (`ErrorInfo.reason`, `QuotaFailure` quota id, `RetryInfo.retryDelay`, the message of a `400 INVALID_ARGUMENT`) and from the response (`promptFeedback.blockReason`, `finishReason`). Transient failures (`408`, per-minute `429`, `5xx`, timeouts, connection errors, malformed or empty output) raise `ProviderUnavailableError` with `retry_after`; the rest raise `ExtractionError` with its `error_class` (`quota_or_billing`, `configuration`, `input`, `content_blocked`, `output_limit`). **The extractor never sleeps or retries** (the SDK runs with its default "never retry" policy); `extract_with_retries` (`retry.py`) does. The classifier tests replay real responses captured from the API and the PoC, plus documented synthetic ones (`tests/fixtures/gemini_errors/`, each with its `source`).
+- Facts captured from the API (2026-12-06): an invalid key is `400 INVALID_ARGUMENT` with `ErrorInfo.reason = API_KEY_INVALID` (not `401`); a deadline under 10 s is rejected (`400`); a daily free-tier quota `429` carries a short `retryDelay` (8 s), so quotas are told apart by the quota id (`...PerDay...` vs `...PerMinute...`), never by the delay; corrupt files and unsupported MIME types are `400 INVALID_ARGUMENT` without details.
+- Call log: one line per provider call, `document_extraction_call {json}` with analysis id, declared and detected type, files, pages sent, model, attempt, duration, tokens, estimated cost, outcome and, on errors, `error_class`, `provider_status` and `provider_reason`. It never contains extracted values, file contents, URLs or the key.
 - Cost: `ExtractionConfig.GEMINI_PRICES` (USD per 1M tokens, output includes thinking tokens). Confirm them against Google's price list.
 - Size limits: each file up to `AI_MAX_DOCUMENT_BYTES` (empty files are rejected), and the sum after the page split up to `ExtractionConfig.INLINE_REQUEST_MAX_BYTES` (50 MB) → `InputTooLargeError`.
 
