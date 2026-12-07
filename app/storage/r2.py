@@ -95,6 +95,11 @@ def copy_document(src: str, dst: str, if_match: str | None = None) -> None:
     )
 
 
+def is_not_found(ex: ClientError) -> bool:
+    """Return whether a storage error means the object does not exist."""
+    return ex.response.get("Error", {}).get("Code") in _NOT_FOUND_CODES
+
+
 def is_precondition_failed(ex: ClientError) -> bool:
     """Return whether *ex* is a failed conditional request (``412 PreconditionFailed``)."""
     error = ex.response.get("Error", {})

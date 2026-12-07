@@ -35,6 +35,18 @@ class FieldResult:
             data["reference_value"] = self.reference_value
         return data
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "FieldResult":
+        """Rebuild a field result from its serialized form."""
+        reason = data.get("reason")
+        return cls(
+            value=data.get("value"),
+            check=FieldCheck(data["check"]),
+            raw_value=data.get("raw_value"),
+            reason=ValidationReason(reason) if reason else None,
+            reference_value=data.get("reference_value"),
+        )
+
 
 @dataclass(frozen=True)
 class Level1Result:
@@ -49,6 +61,14 @@ class Level1Result:
             "fields": {name: result.to_dict() for name, result in self.fields.items()},
             "reasons": [reason.value for reason in self.reasons],
         }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Level1Result":
+        """Rebuild a level-1 result stored by the analysis endpoint."""
+        return cls(
+            fields={name: FieldResult.from_dict(field) for name, field in data.get("fields", {}).items()},
+            reasons=[ValidationReason(reason) for reason in data.get("reasons", [])],
+        )
 
 
 def _validate_value(raw: str, rules: list[str]) -> FieldResult:
