@@ -1,0 +1,16 @@
+{
+  "source": "synthetic",
+  "captured_on": null,
+  "code": 429,
+  "status": "RESOURCE_EXHAUSTED",
+  "message": "Your project has exceeded its monthly spending cap. Please check your billing details.",
+  "details": {
+    "error": {
+      "code": 429,
+      "message": "Your project has exceeded its monthly spending cap. Please check your billing details.",
+      "status": "RESOURCE_EXHAUSTED"
+    }
+  },
+  "expected_class": "quota_or_billing",
+  "note": "Built from the documented error format; not triggered against the API."
+}
