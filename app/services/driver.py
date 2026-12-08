@@ -12,6 +12,7 @@ from app.errors.driver import (
     DriverIdAlreadyExistsException,
     DriverNotArchivedException,
     DriverNotFoundException,
+    DriverStatusExpelledLockedException,
     DriverStatusNotAssignableException,
     IdentificationNumberAlreadyExistsException,
     LicenseNumberAlreadyExistsException,
@@ -288,6 +289,9 @@ class DriverService:
         if not driver:
             raise DriverNotFoundException(driver_id)
 
+        if DriverStatus.EXPELLED in (driver.status, data.status):
+            raise DriverStatusExpelledLockedException(driver_id)
+
         if driver.status == data.status:
             return driver
 
@@ -319,9 +323,10 @@ class DriverService:
     def delete_driver(self, driver_id: str) -> ActionSuccess:
         """Delete an archived driver.
 
-        Drivers with history (contracts, events or incidences) are soft-deleted and keep all their
-        data. Drivers without history are permanently deleted with cascade cleanup; the files of
-        their deleted documents are moved to the `deleted/` storage prefix (best effort).
+        Drivers with history (contracts, events or incidences) and expelled drivers are soft-deleted
+        and keep all their data, so an expulsion keeps blocking the re-registration. Other drivers are
+        permanently deleted with cascade cleanup; the files of their deleted documents are moved to the
+        `deleted/` storage prefix (best effort).
         """
         driver = self.repository.get_by_id(driver_id)
         if not driver:
@@ -329,6 +334,10 @@ class DriverService:
 
         if driver.archived_at is None:
             raise DriverNotArchivedException(driver_id)
+
+        if driver.status == DriverStatus.EXPELLED:
+            self.repository.soft_delete_driver(driver)
+            return ActionSuccess(message=f"Driver '{driver_id}' was deleted (expulsion preserved)")
 
         if self.repository.has_history(driver_id):
             self.repository.soft_delete_driver(driver)

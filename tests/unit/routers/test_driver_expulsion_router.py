@@ -211,3 +211,63 @@ class TestExpelDriver:
             authorized_client.post(f"{DRIVERS}/DRV-002/expel", json={"reason": _REASON})
 
         assert _REASON not in caplog.text
+
+
+class TestExpelledStatusLock:
+    """PATCH /management/drivers/{id}/status and EXPELLED."""
+
+    def test_status_cannot_be_set_to_expelled(self, authorized_client):
+        response = authorized_client.patch(f"{DRIVERS}/DRV-001/status", json={"status": "EXPELLED"})
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "driver_status_expelled_locked"
+        assert authorized_client.driver_repo.get_by_id("DRV-001").status == DriverStatus.ACTIVE
+
+    @pytest.mark.parametrize("new_status", ["ACTIVE", "INACTIVE", "SUSPENDED", "EXPELLED"])
+    def test_expelled_status_cannot_be_changed(self, authorized_client, new_status):
+        _expel(authorized_client)
+
+        response = authorized_client.patch(f"{DRIVERS}/DRV-002/status", json={"status": new_status})
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "driver_status_expelled_locked"
+        assert authorized_client.driver_repo.get_by_id("DRV-002").status == DriverStatus.EXPELLED
+
+    def test_other_transitions_are_unchanged(self, authorized_client):
+        response = authorized_client.patch(f"{DRIVERS}/DRV-001/status", json={"status": "SUSPENDED"})
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "SUSPENDED"
+
+
+class TestDeleteExpelledDriver:
+    """DELETE /management/drivers/{id} of an expelled driver."""
+
+    def test_expelled_driver_without_history_is_soft_deleted(self, authorized_client):
+        _expel(authorized_client, archived_at=datetime(2026, 11, 2, tzinfo=UTC))
+
+        response = authorized_client.delete(f"{DRIVERS}/DRV-002")
+
+        assert response.status_code == 200
+        assert "expulsion preserved" in response.json()["message"]
+        assert authorized_client.driver_repo.get_by_id("DRV-002") is None
+        assert authorized_client.driver_repo.get_by_id("DRV-002", include_deleted=True).deleted_at is not None
+        blocked = authorized_client.post(DRIVERS, json={**_NEW_DRIVER, "identificationNumber": _EXPELLED_CURP})
+        assert blocked.status_code == 409
+
+    def test_expelled_driver_must_be_archived_first(self, authorized_client):
+        _expel(authorized_client)
+
+        assert authorized_client.delete(f"{DRIVERS}/DRV-002").status_code == 400
+
+
+class TestListExpelled:
+    """GET /management/drivers?status=EXPELLED."""
+
+    def test_filter_by_expelled(self, authorized_client):
+        _expel(authorized_client)
+
+        response = authorized_client.get(DRIVERS, params={"status": "EXPELLED"})
+
+        assert response.status_code == 200
+        assert [d["id"] for d in response.json()["drivers"]] == ["DRV-002"]
