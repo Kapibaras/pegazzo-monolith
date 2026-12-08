@@ -211,6 +211,11 @@ class TestPersonMappings:
 
         assert "surnames" not in _prefill("ine", "driver", values)[0]
 
+    def test_surnames_are_skipped_when_the_second_surname_is_unreadable(self):
+        values = {**PERSON_INE, "second_surname": FieldResult(None, FieldCheck.FAIL, reason=ValidationReason.UNREADABLE)}
+
+        assert "surnames" not in _prefill("ine", "driver", values)[0]
+
     def test_tax_status_certificate_only_fills_the_rfc_of_an_associate(self):
         values = {
             "rfc": _passed("GODE561231GR8"),
