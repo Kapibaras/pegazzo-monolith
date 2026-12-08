@@ -25,6 +25,7 @@ REGEX_PREFIX = "regex:"
 
 VIN_PATTERN = re.compile(r"[A-HJ-NPR-Z0-9]{17}")
 PLATE_PATTERN = re.compile(r"(?=.*\d)[A-Z0-9]{5,8}")
+VALIDITY_WORDS = frozenset({"CONDICIONADA", "CONDICIONADO", "PERMANENTE", "INDEFINIDA", "INDEFINIDO"})
 SEX_VALUES = {"H": "H", "HOMBRE": "H", "M": "M", "MUJER": "M", "X": "X"}
 
 
@@ -113,11 +114,11 @@ def plate(raw: str) -> Outcome:
 
 
 def date_value(raw: str) -> Outcome:
-    """Date normalized to ISO; a value without digits (`CONDICIONADA`, `PERMANENTE`) is `non_date_value`."""
+    """Date normalized to ISO; a validity word (`CONDICIONADA`, `PERMANENTE`) is `non_date_value`."""
     iso = normalize_date(raw)
     if iso is not None:
         return _passed(iso)
-    if not any(char.isdigit() for char in raw):
+    if VALIDITY_WORDS.intersection(upper(raw).split()):
         return Outcome(FieldCheck.UNVERIFIED, upper(raw), ValidationReason.NON_DATE_VALUE)
     return _failed(" ".join(raw.split()), ValidationReason.FORMAT)
 

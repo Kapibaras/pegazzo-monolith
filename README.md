@@ -362,7 +362,7 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 | `vin` | 17 characters without I, O or Q; a wrong position-9 check digit is `vin_check_digit` |
 | `clabe` | 18 digits, Banxico control digit and a bank code in `banks.py` (Banxico SPEI participants, date in the file) |
 | `plate` | 5 to 8 letters or digits with at least one digit (permissive on purpose) |
-| `date` | normalized to `YYYY-MM-DD` (`dd/mm/yyyy`, `dd-mm-yyyy`, Spanish months, two-digit years: `00`-`49` → 2000s); a value without digits is `non_date_value` |
+| `date` | normalized to `YYYY-MM-DD` (`dd/mm/yyyy`, `dd-mm-yyyy`, Spanish months, two-digit years: `00`-`49` → 2000s); a validity word (`CONDICIONADA`, `PERMANENTE`, `INDEFINIDA`) is `non_date_value` |
 | `year` / `expiry_year` | four digits from 1900 to next year / to 10 years ahead |
 | `postal_code` | 5 digits |
 | `amount` | decimal without `$`, `MXN`, `M.N.` or thousands separators |
