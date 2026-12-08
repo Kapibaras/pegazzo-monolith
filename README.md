@@ -360,7 +360,7 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 | `curp` | 18 characters, RENAPO format and verifier digit; look-alike correction |
 | `rfc` | 12 or 13 characters, SAT format and check character; `XAXX010101000` / `XEXX010101000` always pass; look-alike correction |
 | `vin` | 17 characters without I, O or Q (look-alike correction when one is read); a wrong position-9 check digit is `vin_check_digit` |
-| `clabe` | 18 digits, Banxico control digit and a bank code in `banks.py` (Banxico SPEI participants, date in the file) |
+| `clabe` | 18 digits (look-alike correction when a letter is read), Banxico control digit and a bank code in `banks.py` (Banxico SPEI participants, date in the file) |
 | `plate` | 5 to 8 letters or digits with at least one digit (permissive on purpose) |
 | `date` | normalized to `YYYY-MM-DD` (`dd/mm/yyyy`, `dd-mm-yyyy`, Spanish months, two-digit years: `00`-`49` → 2000s); a validity word (`CONDICIONADA`, `PERMANENTE`, `INDEFINIDA`) is `non_date_value` |
 | `year` / `expiry_year` | four digits from 1900 to next year / to 10 years ahead |
