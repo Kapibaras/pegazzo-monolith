@@ -27,6 +27,14 @@ CIRCULATION_CARD = {
     "issuing_office": "MONTERREY",
     "state": "NUEVO LEON",
 }
+INVOICE_LETTER = {
+    "document_type": "CARTA FACTURA",
+    "financier": "TOYOTA FINANCIAL SERVICES",
+    "contract_number": "TFS-778812",
+    "vin": VIN,
+    "customer_name": "GABRIELA FLORES RUIZ",
+    "letter_date": "10/02/2024",
+}
 INSURANCE_POLICY = {
     "document_type": "POLIZA DE SEGURO DE AUTOMOVILES",
     "insurer": "QUALITAS COMPAÑIA DE SEGUROS, S.A. DE C.V.",
@@ -96,7 +104,7 @@ def _validate(fields: dict, declared_type: str, entity_type: str, *, detected_ty
 
 
 def _codes(result) -> list[tuple]:
-    return [(w.code, w.field, w.reason, w.source) for w in result.warnings if w.code is not UNVERIFIED]
+    return [(w.code, w.field, w.reason) for w in result.warnings if w.code is not UNVERIFIED]
 
 
 def _unverified(result) -> list[str]:
@@ -137,7 +145,7 @@ class TestCirculationCard:
 
         assert result.acceptable
         assert result.prefill["vin"] == "MR2BF8C30P0014362"
-        assert _codes(result) == [(ValidationWarningCode.FIELD_FAILED, "vin", ValidationReason.VIN_CHECK_DIGIT, None)]
+        assert _codes(result) == [(ValidationWarningCode.FIELD_FAILED, "vin", ValidationReason.VIN_CHECK_DIGIT)]
 
     def test_failed_field_outside_the_form_is_not_warned(self):
         result = _validate({**CIRCULATION_CARD, "registration_number": "19"}, "circulation_card", "car")
@@ -210,7 +218,7 @@ class TestRejections:
 class TestPolicyCrossChecks:
     """A policy against the circulation card of the same registration."""
 
-    def test_slight_vin_difference_is_pass_with_warning(self):
+    def test_slight_vin_difference_takes_the_card_value_without_warning(self):
         result = _validate(
             {**INSURANCE_POLICY, "vin": "MR2BF8C30P00A4382"},
             "insurance_policy",
@@ -220,10 +228,10 @@ class TestPolicyCrossChecks:
         )
 
         assert result.acceptable
-        assert result.fields["vin"].check is FieldCheck.PASS
-        assert (ValidationWarningCode.CROSS_CHECK_DIFFERENCE, "vin", None, "circulation_card") in _codes(result)
+        assert result.fields["vin"].to_dict() == {"value": VIN, "check": "corrected", "raw_value": "MR2BF8C30P00A4382"}
+        assert _codes(result) == []
 
-    def test_clear_vin_difference_is_a_conflict(self):
+    def test_clear_vin_difference_rejects_the_policy(self):
         result = _validate(
             {**INSURANCE_POLICY, "vin": "3N1AB7AP5KY123456"},
             "insurance_policy",
@@ -232,10 +240,22 @@ class TestPolicyCrossChecks:
             insurer_catalog=CATALOG,
         )
 
-        assert result.acceptable
-        assert result.fields["vin"].to_dict()["check"] == "conflict"
+        assert result.rejection_reason is RejectionReason.CROSS_CHECK_CONFLICT
+        assert result.rejected_fields == ["vin"]
         assert result.fields["vin"].reference_value == VIN
-        assert (ValidationWarningCode.CROSS_CHECK_CONFLICT, "vin", None, "circulation_card") in _codes(result)
+        assert result.prefill == {}
+        assert result.warnings == []
+
+    def test_vin_of_a_saved_car_wins(self):
+        result = _validate(
+            INSURANCE_POLICY,
+            "insurance_policy",
+            "car",
+            entity={"vin": "3N1AB7AP5KY123456"},
+            insurer_catalog=CATALOG,
+        )
+
+        assert result.rejection_reason is RejectionReason.CROSS_CHECK_CONFLICT
 
     def test_insurer_matched_in_the_catalog(self):
         result = _validate(INSURANCE_POLICY, "insurance_policy", "car", siblings=_card_sibling(), insurer_catalog=CATALOG)
@@ -266,7 +286,7 @@ class TestPolicyCrossChecks:
 
         assert result.acceptable
         assert "insurance_provider_id" not in result.prefill
-        assert _codes(result) == [(ValidationWarningCode.INSURER_NOT_IN_CATALOG, "insurer", None, None)]
+        assert _codes(result) == [(ValidationWarningCode.INSURER_NOT_IN_CATALOG, "insurer", None)]
 
 
 class TestIneAndLicence:
@@ -287,17 +307,19 @@ class TestIneAndLicence:
         assert result.expiry_date == "2033-12-31"
         assert _codes(result) == []
 
-    def test_different_name_is_a_conflict(self):
+    def test_different_name_rejects_the_ine(self):
         result = _validate(INE, "ine", "driver", siblings=self._licence("GABRIELA FLORES RUIZ"))
 
-        assert result.fields["full_name"].check is FieldCheck.CONFLICT
+        assert result.rejection_reason is RejectionReason.CROSS_CHECK_CONFLICT
+        assert result.rejected_fields == ["full_name"]
         assert result.fields["full_name"].reference_value == "GABRIELA FLORES RUIZ"
-        assert result.prefill["name"] == "GLORIA"
 
-    def test_against_the_existing_driver(self):
+    def test_close_name_of_the_existing_driver_is_accepted_without_warning(self):
         result = _validate(INE, "ine", "driver", entity={"name": "Gloria", "surnames": "Hernandes Garcia"})
 
-        assert _codes(result) == [(ValidationWarningCode.CROSS_CHECK_DIFFERENCE, "full_name", None, "entity")]
+        assert result.acceptable
+        assert result.fields["full_name"].check is FieldCheck.CORRECTED
+        assert _codes(result) == []
 
     @pytest.mark.parametrize("entity_type", ["driver", "associate"])
     def test_birth_date_contradicting_the_curp_rejects_the_ine(self, entity_type):
@@ -325,6 +347,21 @@ class TestIneAndLicence:
 
         assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
         assert result.rejected_fields == ["given_name"]
+
+
+class TestInvoiceLetter:
+    """Letter of a financed car against the circulation card."""
+
+    def test_without_financier_is_acceptable(self):
+        result = _validate({**INVOICE_LETTER, "financier": None}, "invoice_letter", "car", siblings=_card_sibling())
+
+        assert result.acceptable
+        assert result.prefill == {"financing_contract_number": "TFS-778812"}
+
+    def test_vin_is_cross_checked(self):
+        result = _validate({**INVOICE_LETTER, "vin": "3N1AB7AP5KY123456"}, "invoice_letter", "car", siblings=_card_sibling())
+
+        assert result.rejection_reason is RejectionReason.CROSS_CHECK_CONFLICT
 
 
 class TestPolicyDates:
@@ -366,9 +403,9 @@ class TestTaxStatusCertificate:
 
         result = _validate(TAX_STATUS_CERTIFICATE, "tax_status_certificate", "associate", siblings=siblings)
 
-        assert result.fields["curp"].check is FieldCheck.CONFLICT
+        assert result.rejection_reason is RejectionReason.CROSS_CHECK_CONFLICT
+        assert result.rejected_fields == ["curp"]
         assert result.fields["curp"].reference_value == "1957-04-27"
-        assert result.prefill == {"rfc": "HEGG560427AB3"}
 
 
 class TestContract:
@@ -397,12 +434,17 @@ class TestContract:
         assert data["rejection_reason"] is None
         assert data["rejected_fields"] == []
 
-    def test_to_dict_of_a_cross_check_warning(self):
-        result = _validate(INE, "ine", "driver", entity={"name": "Gloria", "surnames": "Hernandes Garcia"})
+    def test_to_dict_of_a_cross_check_rejection(self):
+        data = _validate(
+            {**INVOICE_LETTER, "vin": "3N1AB7AP5KY123456"},
+            "invoice_letter",
+            "car",
+            siblings=_card_sibling(),
+        ).to_dict()
 
-        assert _dicts(result) == [
-            {"code": "cross_check_difference", "field": "full_name", "form_fields": [], "source": "entity"},
-        ]
+        assert data["rejection_reason"] == "cross_check_conflict"
+        assert data["rejected_fields"] == ["vin"]
+        assert data["fields"]["vin"]["reference_value"] == VIN
 
     def test_warning_names_the_form_fields_it_fills(self):
         result = _validate({**INE, "date_of_birth": "31/02/1956"}, "ine", "associate")

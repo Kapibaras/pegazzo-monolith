@@ -14,12 +14,11 @@ from app.enum.document import FieldCheck, RejectionReason, ValidationReason, Val
 
 @dataclass(frozen=True)
 class ValidationWarning:
-    """A warning for the form: stable code, extracted field, form fields it fills, level-1 reason and source."""
+    """A warning for the form: stable code, extracted field, form fields it fills and level-1 reason."""
 
     code: ValidationWarningCode
     field: str | None = None
     reason: ValidationReason | None = None
-    source: str | None = None
     form_fields: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
@@ -30,8 +29,6 @@ class ValidationWarning:
         data["form_fields"] = list(self.form_fields)
         if self.reason is not None:
             data["reason"] = self.reason.value
-        if self.source is not None:
-            data["source"] = self.source
         return data
 
 
@@ -113,23 +110,25 @@ def validate_level2(
     *siblings* are the level-1 results of the other documents of the same registration, keyed by document type;
     *entity* holds the form fields of the existing entity; *insurer_catalog* is `(id, name)` of the insurers.
     A failing consistency check rejects the document when one of its fields is a key field; otherwise its
-    `distrust` field, if any, is not prefilled nor cross-checked. Only failures of
-    fields that fill the form are warned. A document that is not acceptable gets no prefill and no warnings.
+    `distrust` field, if any, is not prefilled nor cross-checked. A cross-check conflict rejects the document
+    (`cross_check_conflict`). Only failures and unverified values of fields that fill the form are warned. A
+    document that is not acceptable gets no prefill and no warnings.
     """
     spec = get_doc_type_spec(declared_type) or {}
     validation = spec.get("validation", {})
     key_fields = validation.get("key_fields", [])
     fields = _distrust_inconsistent(level1, validation.get("consistency", []))
-    fields, findings = run_cross_checks(validation.get("cross_checks", []), fields, key_fields, siblings or {}, entity)
+    fields, conflicts = run_cross_checks(validation.get("cross_checks", []), fields, key_fields, siblings or {}, entity)
     trusted = {name: result.value for name, result in level1.fields.items() if result.check in TRUSTED_CHECKS}
     inconsistent = inconsistent_key_fields(validation.get("consistency", []), trusted, key_fields)
     rejection_reason, rejected_fields = evaluate_acceptance(level1, key_fields, inconsistent)
+    if rejection_reason is None and conflicts:
+        rejection_reason, rejected_fields = RejectionReason.CROSS_CHECK_CONFLICT, conflicts
     prefill: dict[str, str | int] = {}
     warnings: list[ValidationWarning] = []
     if rejection_reason is None:
         mapping = form_mapping(declared_type, entity_type)
         warnings = _failed_form_fields(fields, mapping)
-        warnings.extend(ValidationWarning(finding.code, finding.field, source=finding.source) for finding in findings)
         prefill, insurer_warnings = build_prefill(mapping, fields, insurer_catalog)
         warnings.extend(_unverified_prefilled(fields, mapping, prefill))
         warnings.extend(ValidationWarning(code, field) for code, field in insurer_warnings)

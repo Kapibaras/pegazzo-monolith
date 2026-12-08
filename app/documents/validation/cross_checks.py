@@ -1,5 +1,5 @@
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from difflib import SequenceMatcher
 from enum import IntEnum
 from typing import Any
@@ -9,9 +9,8 @@ from app.documents.validation.consistency import curp_birth_date
 from app.documents.validation.engine import FieldResult, Level1Result
 from app.documents.validation.mapping import is_prefillable
 from app.documents.validation.normalizers import compact, name_tokens
-from app.enum.document import FieldCheck, ValidationWarningCode
+from app.enum.document import FieldCheck
 
-ENTITY_SOURCE = "entity"
 CURP_LENGTH = 18
 
 
@@ -22,16 +21,6 @@ class Match(IntEnum):
     CLOSE = 1
     SHORT_CLOSE = 2
     DIFFERENT = 3
-
-
-@dataclass(frozen=True)
-class CrossCheckFinding:
-    """A difference found by a cross-check: field, warning code, where the reference comes from and its value."""
-
-    field: str
-    code: ValidationWarningCode
-    source: str
-    reference_value: str
 
 
 def levenshtein(first: str, second: str) -> int:
@@ -113,18 +102,18 @@ def _references(
     check: Mapping[str, Any],
     siblings: Mapping[str, Level1Result],
     entity: Mapping[str, Any] | None,
-) -> list[tuple[str, str]]:
-    references: list[tuple[str, str]] = []
+) -> list[str]:
+    references: list[str] = []
     keys = check.get("entity")
     if entity and keys:
         parts = [str(entity[key]) for key in ([keys] if isinstance(keys, str) else keys) if entity.get(key)]
         if parts:
-            references.append((ENTITY_SOURCE, " ".join(parts)))
+            references.append(" ".join(parts))
     for doc_type, field in check.get("siblings", {}).items():
         sibling = siblings.get(doc_type)
         result = sibling.fields.get(field) if sibling else None
         if result is not None and _usable(result):
-            references.append((doc_type, result.value))
+            references.append(result.value)
     return references
 
 
@@ -134,32 +123,43 @@ def run_cross_checks(
     key_fields: list[str],
     siblings: Mapping[str, Level1Result],
     entity: Mapping[str, Any] | None,
-) -> tuple[dict[str, FieldResult], list[CrossCheckFinding]]:
-    """Compare the declared fields with the other documents and the entity; return the fields and the findings.
+) -> tuple[dict[str, FieldResult], list[str]]:
+    """Compare the declared fields with the entity and the other documents; return the fields and the conflicts.
 
-    A clear difference turns the field into `conflict` with `reference_value`; a difference within tolerance keeps
-    its check and only adds a finding. A short field within one edit counts as close only if another key field of
-    the document matches a reference exactly.
+    A clear difference turns the field into `conflict` with the first differing `reference_value` and lists it
+    as a conflict (the document is rejected). A difference within tolerance takes the reference value as
+    `corrected`, keeping what was read as `raw_value`. A short field within one edit counts as close only if
+    another key field of the document matches a reference exactly. The entity is compared first.
     """
-    outcomes: list[tuple[str, Match, str, str]] = []
+    outcomes: list[tuple[str, Match, str]] = []
     for check in checks:
         own = fields.get(check["field"])
         if not _usable(own):
             continue
         compare = COMPARISONS[check["compare"]]
-        for source, reference in _references(check, siblings, entity):
-            outcomes.append((check["field"], compare(own.value, reference), source, reference))
+        outcomes.extend(
+            (check["field"], compare(own.value, reference), reference) for reference in _references(check, siblings, entity)
+        )
 
-    exact_keys = {field for field, match, _, _ in outcomes if match is Match.SAME and field in key_fields}
+    exact_keys = {field for field, match, _ in outcomes if match is Match.SAME and field in key_fields}
+    resolved = [
+        (field, (Match.CLOSE if exact_keys - {field} else Match.DIFFERENT) if match is Match.SHORT_CLOSE else match, reference)
+        for field, match, reference in outcomes
+    ]
     updated = dict(fields)
-    findings: list[CrossCheckFinding] = []
-    for field, match, source, reference in outcomes:
-        if match is Match.SHORT_CLOSE:
-            match = Match.CLOSE if exact_keys - {field} else Match.DIFFERENT
-        if match is Match.DIFFERENT:
-            if updated[field].check is not FieldCheck.CONFLICT:
-                updated[field] = replace(updated[field], check=FieldCheck.CONFLICT, reference_value=reference)
-            findings.append(CrossCheckFinding(field, ValidationWarningCode.CROSS_CHECK_CONFLICT, source, reference))
-        elif match is Match.CLOSE:
-            findings.append(CrossCheckFinding(field, ValidationWarningCode.CROSS_CHECK_DIFFERENCE, source, reference))
-    return updated, findings
+    conflicts: list[str] = []
+    for field, match, reference in resolved:
+        if match is Match.DIFFERENT and field not in conflicts:
+            conflicts.append(field)
+            updated[field] = replace(fields[field], check=FieldCheck.CONFLICT, reference_value=reference)
+    for field, match, reference in resolved:
+        own = fields[field]
+        if match is Match.CLOSE and field not in conflicts and updated[field] is own:
+            updated[field] = replace(
+                own,
+                value=reference,
+                check=FieldCheck.CORRECTED,
+                raw_value=own.raw_value or own.value,
+                reason=None,
+            )
+    return updated, conflicts
