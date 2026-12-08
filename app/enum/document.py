@@ -117,6 +117,7 @@ class RejectionReason(StrEnum):
     WRONG_DOCUMENT = "wrong_document"
     MISSING_KEY_FIELDS = "missing_key_fields"
     VALIDATION_FAILED = "validation_failed"
+    CROSS_CHECK_CONFLICT = "cross_check_conflict"
 
 
 class ValidationWarningCode(StrEnum):
@@ -124,7 +125,5 @@ class ValidationWarningCode(StrEnum):
 
     FIELD_FAILED = "field_failed"
     FIELD_UNVERIFIED = "field_unverified"
-    CROSS_CHECK_DIFFERENCE = "cross_check_difference"
-    CROSS_CHECK_CONFLICT = "cross_check_conflict"
     INSURER_NOT_IN_CATALOG = "insurer_not_in_catalog"
     INSURER_AMBIGUOUS = "insurer_ambiguous"

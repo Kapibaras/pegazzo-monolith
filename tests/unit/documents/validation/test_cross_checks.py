@@ -9,7 +9,7 @@ from app.documents.validation.cross_checks import (
     run_cross_checks,
 )
 from app.documents.validation.engine import FieldResult, Level1Result
-from app.enum.document import FieldCheck, ValidationReason, ValidationWarningCode
+from app.enum.document import FieldCheck, ValidationReason
 
 VIN = "MR2BF8C30P0014382"
 POLICY_CHECKS = [
@@ -106,10 +106,10 @@ class TestCompareCurpBirthDate:
 
 
 class TestRunCrossChecks:
-    """Findings and conflicts between a document, its siblings and the entity."""
+    """Conflicts and normalized values between a document, its siblings and the entity."""
 
     def test_same_values_produce_nothing(self):
-        fields, findings = run_cross_checks(
+        fields, conflicts = run_cross_checks(
             POLICY_CHECKS,
             _policy(),
             POLICY_KEY_FIELDS,
@@ -118,10 +118,10 @@ class TestRunCrossChecks:
         )
 
         assert fields == _policy()
-        assert findings == []
+        assert conflicts == []
 
-    def test_slight_difference_keeps_the_check_and_warns(self):
-        fields, findings = run_cross_checks(
+    def test_slight_difference_takes_the_reference_value(self):
+        fields, conflicts = run_cross_checks(
             POLICY_CHECKS,
             _policy(vin="MR2BF8C30P0014362"),
             POLICY_KEY_FIELDS,
@@ -129,13 +129,23 @@ class TestRunCrossChecks:
             None,
         )
 
-        assert fields["vin"].check is FieldCheck.PASS
-        assert [(f.field, f.code, f.source) for f in findings] == [
-            ("vin", ValidationWarningCode.CROSS_CHECK_DIFFERENCE, "circulation_card"),
-        ]
+        assert fields["vin"].to_dict() == {"value": VIN, "check": "corrected", "raw_value": "MR2BF8C30P0014362"}
+        assert conflicts == []
+
+    def test_normalized_value_keeps_the_original_reading(self):
+        own = FieldResult(
+            "MR2BF8C30P0014362",
+            FieldCheck.FAIL,
+            raw_value="MR2-BF8C30P0014362",
+            reason=ValidationReason.VIN_CHECK_DIGIT,
+        )
+
+        fields, _ = run_cross_checks(POLICY_CHECKS, {**_policy(), "vin": own}, POLICY_KEY_FIELDS, _card(vin=VIN), None)
+
+        assert fields["vin"].to_dict() == {"value": VIN, "check": "corrected", "raw_value": "MR2-BF8C30P0014362"}
 
     def test_clear_difference_is_a_conflict_with_the_reference(self):
-        fields, findings = run_cross_checks(
+        fields, conflicts = run_cross_checks(
             POLICY_CHECKS,
             _policy(vin="3N1AB7AP5KY123456"),
             POLICY_KEY_FIELDS,
@@ -144,10 +154,10 @@ class TestRunCrossChecks:
         )
 
         assert fields["vin"].to_dict() == {"value": "3N1AB7AP5KY123456", "check": "conflict", "reference_value": VIN}
-        assert findings[0].code is ValidationWarningCode.CROSS_CHECK_CONFLICT
+        assert conflicts == ["vin"]
 
     def test_short_field_within_one_edit_is_close_when_another_key_field_matches(self):
-        fields, findings = run_cross_checks(
+        fields, conflicts = run_cross_checks(
             POLICY_CHECKS,
             _policy(plates="SMU124A"),
             POLICY_KEY_FIELDS,
@@ -155,13 +165,20 @@ class TestRunCrossChecks:
             None,
         )
 
-        assert fields["plates"].check is FieldCheck.UNVERIFIED
-        assert [(f.field, f.code) for f in findings] == [("plates", ValidationWarningCode.CROSS_CHECK_DIFFERENCE)]
+        assert (fields["plates"].check, fields["plates"].value) == (FieldCheck.CORRECTED, "SMU123A")
+        assert conflicts == []
 
     def test_short_field_within_one_edit_is_a_conflict_without_another_exact_key_field(self):
-        fields, _ = run_cross_checks(POLICY_CHECKS, _policy(plates="SMU124A"), POLICY_KEY_FIELDS, _card(plate="SMU123A"), None)
+        fields, conflicts = run_cross_checks(
+            POLICY_CHECKS,
+            _policy(plates="SMU124A"),
+            POLICY_KEY_FIELDS,
+            _card(plate="SMU123A"),
+            None,
+        )
 
         assert fields["plates"].check is FieldCheck.CONFLICT
+        assert conflicts == ["plates"]
 
     def test_the_short_field_itself_does_not_count_as_the_other_exact_key_field(self):
         checks = [{"field": "plate", "compare": "code", "siblings": {"circulation_card": "plate"}, "entity": "plate"}]
@@ -172,7 +189,7 @@ class TestRunCrossChecks:
         assert fields["plate"].check is FieldCheck.CONFLICT
 
     def test_first_conflicting_reference_is_kept(self):
-        fields, findings = run_cross_checks(
+        fields, conflicts = run_cross_checks(
             POLICY_CHECKS,
             _policy(vin="3N1AB7AP5KY123456"),
             POLICY_KEY_FIELDS,
@@ -181,10 +198,22 @@ class TestRunCrossChecks:
         )
 
         assert fields["vin"].reference_value == "1HGCM82633A004352"
-        assert [(f.source, f.reference_value) for f in findings] == [("entity", "1HGCM82633A004352"), ("circulation_card", VIN)]
+        assert conflicts == ["vin"]
+
+    def test_a_conflict_wins_over_a_close_reference(self):
+        fields, conflicts = run_cross_checks(
+            POLICY_CHECKS,
+            _policy(vin="MR2BF8C30P0014362"),
+            POLICY_KEY_FIELDS,
+            _card(vin=VIN),
+            {"vin": "3N1AB7AP5KY123456"},
+        )
+
+        assert (fields["vin"].check, fields["vin"].value) == (FieldCheck.CONFLICT, "MR2BF8C30P0014362")
+        assert conflicts == ["vin"]
 
     def test_entity_is_compared_too(self):
-        fields, findings = run_cross_checks(
+        fields, conflicts = run_cross_checks(
             POLICY_CHECKS,
             _policy(),
             POLICY_KEY_FIELDS,
@@ -193,15 +222,16 @@ class TestRunCrossChecks:
         )
 
         assert fields["vin"].reference_value == "3N1AB7AP5KY123456"
-        assert [(f.field, f.source) for f in findings] == [("vin", "entity")]
+        assert conflicts == ["vin"]
 
     def test_entity_reference_joins_several_form_fields(self):
         checks = [{"field": "full_name", "compare": "name", "entity": ["name", "surnames"]}]
         values = {"full_name": FieldResult("HERNANDEZ GARCIA GLORIA", FieldCheck.UNVERIFIED)}
 
-        _, findings = run_cross_checks(checks, values, [], {}, {"name": "Gloria", "surnames": "Hernández García"})
+        fields, conflicts = run_cross_checks(checks, values, [], {}, {"name": "Gloria", "surnames": "Hernández García"})
 
-        assert findings == []
+        assert fields == values
+        assert conflicts == []
 
     @pytest.mark.parametrize(
         "own",
@@ -211,9 +241,10 @@ class TestRunCrossChecks:
         ],
     )
     def test_absent_or_failed_field_is_not_compared(self, own):
-        _, findings = run_cross_checks(POLICY_CHECKS, {**_policy(), "vin": own}, POLICY_KEY_FIELDS, _card(vin=VIN), None)
+        fields, conflicts = run_cross_checks(POLICY_CHECKS, {**_policy(), "vin": own}, POLICY_KEY_FIELDS, _card(vin=VIN), None)
 
-        assert findings == []
+        assert fields["vin"] is own
+        assert conflicts == []
 
     def test_non_blocking_failure_is_compared(self):
         own = FieldResult("3N1AB7AP5KY123456", FieldCheck.FAIL, reason=ValidationReason.VIN_CHECK_DIGIT)
