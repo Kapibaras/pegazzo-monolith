@@ -61,6 +61,7 @@ class DocumentErrorReason(StrEnum):
     PROVIDER_UNAVAILABLE = "provider_unavailable"
     STUCK = "stuck"
     WRONG_DOCUMENT = "wrong_document"
+    CROSS_CHECK_CONFLICT = "cross_check_conflict"
     DOCUMENT_NOT_PROCESSABLE = "document_not_processable"
     AI_SERVICE_UNAVAILABLE = "ai_service_unavailable"
     EXTRACTION_FAILED = "extraction_failed"

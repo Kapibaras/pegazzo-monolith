@@ -16,6 +16,7 @@ from app.config import AI
 from app.config.constants import AnalysisConfig, DocumentConfig
 from app.documents.analysis import (
     FAILURE_RESPONSES,
+    NO_MANUAL_ENTRY_REASONS,
     AnalysisOutcome,
     failure_code,
     rejected_body,
@@ -230,7 +231,7 @@ class AnalysisLog:
 def _can_be_entered_manually(analysis: DocumentAnalysis) -> bool:
     if analysis.status == AnalysisStatus.FAILED.value:
         return True
-    return analysis.status == AnalysisStatus.REJECTED.value and analysis.reason != DocumentErrorReason.WRONG_DOCUMENT
+    return analysis.status == AnalysisStatus.REJECTED.value and analysis.reason not in NO_MANUAL_ENTRY_REASONS
 
 
 class DocumentAnalysisService:
