@@ -69,6 +69,19 @@ def _failed_form_fields(fields: Mapping[str, FieldResult], mapping: Mapping[str,
     ]
 
 
+def _unverified_prefilled(
+    fields: Mapping[str, FieldResult],
+    mapping: Mapping[str, Any],
+    prefill: Mapping[str, str | int],
+) -> list[ValidationWarning]:
+    names = dict.fromkeys(name for form_field in prefill for name in mapping_sources(mapping[form_field])[0])
+    return [
+        ValidationWarning(ValidationWarningCode.FIELD_UNVERIFIED, name)
+        for name in names
+        if (result := fields.get(name)) is not None and result.value is not None and result.check is FieldCheck.UNVERIFIED
+    ]
+
+
 def _with_form_fields(warnings: list[ValidationWarning], mapping: Mapping[str, Any]) -> list[ValidationWarning]:
     filled_by: dict[str, list[str]] = {}
     for form_field, source in mapping.items():
@@ -115,6 +128,7 @@ def validate_level2(
         warnings = _failed_form_fields(fields, mapping)
         warnings.extend(ValidationWarning(finding.code, finding.field, source=finding.source) for finding in findings)
         prefill, insurer_warnings = build_prefill(mapping, fields, insurer_catalog)
+        warnings.extend(_unverified_prefilled(fields, mapping, prefill))
         warnings.extend(ValidationWarning(code, field) for code, field in insurer_warnings)
         warnings = _with_form_fields(warnings, mapping)
     return AnalysisValidationResult(
