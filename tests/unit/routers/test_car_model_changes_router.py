@@ -260,6 +260,14 @@ class TestTiresAndNotes:
         assert data["notes"] == "Golpe en defensa trasera"
         assert data["details"] == {"notes": "Golpe en defensa trasera"}
 
+    def test_non_string_notes_are_ignored(self, authorized_client):
+        response = _create(authorized_client, details={"notes": 123})
+
+        assert response.status_code == 201
+        data = _detail(authorized_client, response.json()["id"])
+        assert data["notes"] is None
+        assert data["details"] == {"notes": 123}
+
     def test_write_response_includes_notes_and_tires(self, authorized_client, created_car):
         response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"details": {"notes": "Revisar frenos"}})
 

@@ -79,7 +79,8 @@ class Car(Base):
     @property
     def notes(self) -> str | None:
         """Vehicle notes stored in `details.notes`."""
-        return self.details.get("notes") if isinstance(self.details, dict) else None
+        notes = self.details.get("notes") if isinstance(self.details, dict) else None
+        return notes if isinstance(notes, str) else None
 
 
 class Insurance(Base):
