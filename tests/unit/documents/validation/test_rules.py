@@ -142,12 +142,21 @@ class TestDateRule:
     def test_date_is_normalized(self):
         _assert(date_value("15/ENE/2025"), PASS, "2025-01-15")
 
-    @pytest.mark.parametrize(("value", "normalized"), [("condicionada", "CONDICIONADA"), ("Permanente", "PERMANENTE")])
+    @pytest.mark.parametrize(
+        ("value", "normalized"),
+        [
+            ("condicionada", "CONDICIONADA"),
+            ("Permanente", "PERMANENTE"),
+            ("Indefinido", "INDEFINIDO"),
+            ("VIGENCIA PERMANENTE", "VIGENCIA PERMANENTE"),
+        ],
+    )
     def test_validity_words_are_not_errors(self, value, normalized):
         _assert(date_value(value), UNVERIFIED, normalized, ValidationReason.NON_DATE_VALUE)
 
-    def test_unparseable_date_fails(self):
-        _assert(date_value("31/02/2025"), FAIL, "31/02/2025", ValidationReason.FORMAT)
+    @pytest.mark.parametrize("value", ["31/02/2025", "ANUAL", "---", "VER CARATULA"])
+    def test_unparseable_date_fails(self, value):
+        _assert(date_value(value), FAIL, value, ValidationReason.FORMAT)
 
 
 class TestSimpleRules:
