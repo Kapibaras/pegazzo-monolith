@@ -4,6 +4,7 @@ from typing import Any
 from app.documents.extraction.base import ExtractionResult
 from app.documents.registry import get_doc_type_spec
 from app.documents.validation.consistency import run_consistency
+from app.documents.validation.normalizers import upper
 from app.documents.validation.rules import get_validator
 from app.enum.document import FieldCheck, ValidationReason
 
@@ -47,7 +48,7 @@ class Level1Result:
 
 
 def _validate_value(raw: str, rules: list[str]) -> FieldResult:
-    value = " ".join(raw.split())
+    value = upper(raw)
     check = FieldCheck.PASS if rules else FieldCheck.UNVERIFIED
     for name in rules:
         outcome = get_validator(name)(value)
