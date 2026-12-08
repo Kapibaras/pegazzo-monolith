@@ -343,10 +343,10 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 
 | Type | Key fields | Rules (field: validators) | Consistency |
 |---|---|---|---|
-| `circulation_card` | `plate`, `vin`, `brand`, `model_line`, `year` | `rfc`: `rfc`<br>`plate`: `plate`<br>`vin`: `vin`<br>`year`: `year`<br>`issue_date`: `date`<br>`validity`: `date`<br>`registration_number`: `regex:\d{10}`<br>`card_number`: `regex:\d{10,11}` | `dates_in_order` (issue_date, validity) |
+| `circulation_card` | `plate`, `vin`, `engine_number`, `brand`, `model_line`, `year`, `owner_given_name`, `owner_surnames` | `rfc`: `rfc`<br>`plate`: `plate`<br>`vin`: `vin`<br>`year`: `year`<br>`issue_date`: `date`<br>`validity`: `date`<br>`registration_number`: `regex:\d{10}`<br>`card_number`: `regex:\d{10,11}` | `dates_in_order` (issue_date, validity) |
 | `ine` | `curp`, `given_name`, `first_surname`, `expiry_year` | `curp`: `curp`<br>`clave_elector`: `regex:[A-Z]{6}\d{8}[HM]\d{3}`<br>`date_of_birth`: `date`<br>`expiry_year`: `expiry_year`<br>`issue_year`: `year`<br>`gender`: `sex`<br>`postal_code`: `postal_code`<br>`id_number`: `regex:IDMEX\d{10}` | `curp_birth_date` (curp, date_of_birth)<br>`curp_sex` (curp, gender)<br>`elector_key_birth_date` (clave_elector, date_of_birth)<br>`elector_key_sex` (clave_elector, gender)<br>`dates_in_order` (issue_year, expiry_year) |
 | `invoice` | `vin`, `invoice_number` | `folio_fiscal`: `regex:[0-9A-F]{32}`<br>`issue_date`: `date`<br>`issuer_rfc`: `rfc`<br>`customer_rfc`: `rfc`<br>`model_year`: `year`<br>`vin`: `vin`<br>`subtotal`: `amount`<br>`iva`: `amount`<br>`total`: `amount` | `amounts_sum` (subtotal, iva, total) |
-| `invoice_letter` | `financier`, `contract_number`, `vin` | `vin`: `vin`<br>`letter_date`: `date`<br>`amount`: `amount`<br>`model_year`: `year` | - |
+| `invoice_letter` | `contract_number`, `vin` | `vin`: `vin`<br>`letter_date`: `date`<br>`amount`: `amount`<br>`model_year`: `year` | - |
 | `insurance_policy` | `insurer`, `policy_number`, `coverage_start`, `coverage_end`, `vin` | `policy_number`: `non_empty`<br>`coverage_start`: `date`<br>`coverage_end`: `date`<br>`issue_date`: `date`<br>`rfc`: `rfc`<br>`postal_code`: `postal_code`<br>`model_year`: `year`<br>`vin`: `vin`<br>`net_premium`: `amount`<br>`policy_fee`: `amount`<br>`iva`: `amount`<br>`total_premium`: `amount` | `dates_in_order` (coverage_start, coverage_end) |
 | `tax_status_certificate` | `rfc`, `full_name` | `rfc`: `rfc`<br>`curp`: `curp`<br>`postal_code`: `postal_code`<br>`issue_date`: `date` | - |
 | `credit_contract` | none yet | `quote_date`: `date`<br>`vehicle_year`: `year`<br>`vehicle_price`: `amount`<br>`down_payment`: `amount`<br>`amount_financed`: `amount`<br>`loan_term_months`: `regex:\d{1,3}`<br>`monthly_payment`: `amount` | - |
@@ -372,7 +372,7 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 
 **Look-alike correction**: when a `curp` or `rfc` fails, or when a `vin` or `clabe` has a character its format does not allow (an `I`, `O` or `Q` in a VIN, a letter in a CLABE), every single-character swap of `1/I`, `0/O`, `5/S`, `8/B`, `2/Z` is tried, only where the format allows the other class (a digit position never gets a letter). The value is `corrected` only if exactly one candidate passes; otherwise the field keeps its failure.
 
-**Consistency checks**: `curp_birth_date`, `curp_sex`, `elector_key_birth_date`, `elector_key_sex`, `amounts_sum` (`subtotal + iva = total`, tolerance `AMOUNT_TOLERANCE` = 1.00) and `dates_in_order`. They run only when all their fields `pass` or are `corrected`. A check can name a `distrust` field, the value without a check digit (`date_of_birth` of `curp_birth_date` in the INE, `total` of `amounts_sum` in the invoice): when the check fails, level 2 turns that field into `fail` with the check reason, so it is neither prefilled nor cross-checked.
+**Consistency checks**: `curp_birth_date`, `curp_sex`, `elector_key_birth_date`, `elector_key_sex`, `amounts_sum` (`subtotal + iva = total`, tolerance `AMOUNT_TOLERANCE` = 1.00) and `dates_in_order`. They run only when all their fields `pass` or are `corrected`. In level 2, a failing check that includes a key field rejects the document (`validation_failed`): a birth date or sex that contradicts the CURP of an INE, reversed coverage dates of a policy. A check without key fields can name a `distrust` field, the value without a check digit (`total` of `amounts_sum` in the invoice): when the check fails, that field becomes `fail` with the check reason, so it is neither prefilled nor cross-checked.
 
 ### Reason codes
 
@@ -399,11 +399,11 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 ```json
 {
   "fields": {
-    "vin": {"value": "3N1AB7AP5KY123456", "check": "conflict", "reference_value": "MR2BF8C30P0014382"},
+    "vin": {"value": "MR2BF8C30P0014382", "check": "corrected", "raw_value": "MR2BF8C30P00A4382"},
     "insurer": {"value": "QUALITAS COMPAÑIA DE SEGUROS, S.A. DE C.V.", "check": "unverified"}
   },
   "prefill": {"insurance_provider_id": 1, "policy_number": "EM 44238637", "start_date": "2024-03-01", "expiration_date": "2025-03-01"},
-  "warnings": [{"code": "cross_check_conflict", "field": "vin", "source": "circulation_card"}],
+  "warnings": [{"code": "field_unverified", "field": "insurer", "form_fields": ["insurance_provider_id"]}],
   "expiry_date": "2025-03-01",
   "acceptable": true,
   "rejection_reason": null,
@@ -411,9 +411,9 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 }
 ```
 
-`check` adds `conflict` to the level-1 values. `ai_sourced_form_fields(entity_type)` returns the mapped form fields (the fields only an `OWNER` can change, PGZ-184).
+`check` adds `conflict` to the level-1 values. `ai_sourced_form_fields(entity_type)` returns the mapped form fields (the fields filled from documents, PGZ-184).
 
-Every form field has one owner document: only its mapping fills the field, and other documents with the same value only cross-check it (the INE fills the name and CURP of an associate; the tax status certificate fills the RFC and checks the CURP). `financing_agency` is filled by both `credit_contract` and `invoice_letter` until its owner is decided.
+Every form field has one owner document: only its mapping fills the field, and other documents with the same value only cross-check it (the INE fills the name and CURP of an associate; the tax status certificate fills the RFC and checks the CURP). `financing_agency` is filled by `credit_contract` or `invoice_letter`, whichever can read it; it is not a key field. The credit contract `start_date` of PGZ-171 is not mapped to `financing_purchase_date`: the contract only has `quote_date`, which is not necessarily the purchase date, so that field stays manual.
 
 ### Form mapping
 
@@ -434,15 +434,19 @@ Declared per type and entity in the `form_mapping` block of the doc type JSON (f
 
 ### Prefill rule
 
-Every form field ends in one of three states:
+The minimum data of a registration comes from the key fields: if one cannot be read, the document is rejected (an `ADMIN` uploads a clearer one or asks an `OWNER`). For an acceptable document, every form field ends in one of these states (PGZ-184 applies the locks):
 
-| State | When | Warning |
-|---|---|---|
-| Prefilled (locked for `ADMIN`) | the field has a value and nothing contradicts it | no |
-| Empty, filled by hand | the field failed, is in `conflict`, or is the `distrust` field of a failing consistency check | yes |
-| Empty | the document does not have the value | no |
+| Field | Prefill | `ADMIN` | Warning |
+|---|---|---|---|
+| `pass` / `corrected` | yes | locked | no |
+| `unverified` with a value | yes | editable | `field_unverified` |
+| VIN with a wrong check digit | yes | editable | `field_failed` (`vin_check_digit`) |
+| Blocking `fail` (or the `distrust` field of a failing check) | no, empty | cannot fill it; the `OWNER` completes it later | `field_failed` |
+| Not in the document | no, empty | — | no |
 
-`is_prefillable` (`mapping.py`): a field with a value is prefilled when it is `pass`, `corrected` or `unverified`, and when it failed only for a reason in `NON_BLOCKING_REASONS` (a VIN with a wrong check digit, with its warning). A `conflict` or any other `fail` is not prefilled. A form field built from several fields (surnames) is skipped when its first source is not prefillable or another source failed. A document that is not acceptable gets no prefill.
+Every field required to save a section is either a key field or optional at registration (engine number and legal owner are key fields of the circulation card; passengers, invoice value and the associate birth date are optional, PGZ-183 / PGZ-190).
+
+`is_prefillable` (`mapping.py`): a field with a value is prefilled when it is `pass`, `corrected` or `unverified`, and when it failed only for a reason in `NON_BLOCKING_REASONS`. Any other `fail` is not prefilled. A form field built from several fields (surnames) is skipped when its first source is not prefillable or another source failed or is unreadable; a source that is not present is left out. A document that is not acceptable gets no prefill.
 
 ### Acceptance rule
 
@@ -452,18 +456,20 @@ Not acceptable (`422`) when:
 |---|---|
 | `wrong_document` | `detected_type` differs from the declared type |
 | `missing_key_fields` | a key field is missing or unreadable (`rejected_fields` also lists the failed ones) |
-| `validation_failed` | a key field failed for a reason outside `NON_BLOCKING_REASONS` |
+| `validation_failed` | a key field failed for a reason outside `NON_BLOCKING_REASONS`, or a consistency check that includes a key field failed |
+| `cross_check_conflict` | a cross-checked field clearly differs from the entity or from another document (`rejected_fields` lists them): the value saved first wins |
 
-A `corrected` key field is acceptable. Non-key failures, consistency failures and cross-check conflicts do not reject the document. A rejected document has no prefill and no warnings: `rejection_reason` and `rejected_fields` explain it. The `acceptance` block of the definitions (spike quorum) is not part of the rule.
+A `corrected` key field is acceptable. Non-key failures and consistency failures without key fields do not reject the document. A rejected document has no prefill and no warnings: `rejection_reason` and `rejected_fields` explain it. The `acceptance` block of the definitions (spike quorum) is not part of the rule.
 
 ### Cross-checks and tolerances
 
-Declared in `validation.cross_checks`. A clear difference turns the field into `conflict` with `reference_value` (not prefilled); a difference within tolerance keeps the check and adds a `cross_check_difference` warning. Only values that would be prefilled are compared. Cross-checks are declared by the document that does not own the value, against its owner.
+Declared in `validation.cross_checks`. A clear difference turns the field into `conflict` with `reference_value` and rejects the document (`cross_check_conflict`). A difference within tolerance takes the reference value as `corrected`, with the value read as `raw_value` and no warning. The entity is compared first. Only values that would be prefilled are compared. Cross-checks are declared by the document that does not own the value, against its owner.
 
 | Type | Field | Comparison | Reference |
 |---|---|---|---|
 | `invoice` | `vin` | `code` | `circulation_card.vin`, entity `vin` |
 | `invoice` | `engine_number` | `code` | `circulation_card.engine_number`, entity `engine_serial_number` |
+| `invoice_letter` | `vin` | `code` | `circulation_card.vin`, entity `vin` |
 | `insurance_policy` | `vin` | `code` | `circulation_card.vin`, entity `vin` |
 | `insurance_policy` | `plates` | `code` | `circulation_card.plate`, entity `plate` |
 | `ine` | `full_name` | `name` | `driver_license.full_name`, entity `name` + `surnames` |
@@ -480,7 +486,7 @@ For `has_expiry` types, the normalized value of `expiry_field` (`YYYY-MM-DD`; an
 
 ### Warning codes
 
-Warnings are returned only for acceptable documents, and only when there is something to do in the form. `ValidationWarningCode` (`app/enum/document.py`): `field_failed` (with the `reason`, only for fields that fill the form), `cross_check_difference` and `cross_check_conflict` (with `source`: a document type or `entity`), `insurer_not_in_catalog`, `insurer_ambiguous`. The user-facing text is built by the frontend.
+Warnings are returned only for acceptable documents, and only when there is something to do in the form. Each warning has `code`, the extracted `field` and `form_fields`, the form fields it fills, so the frontend shows it on the right input. `ValidationWarningCode` (`app/enum/document.py`): `field_failed` (with the `reason`, only for fields that fill the form), `field_unverified` (a prefilled value without a rule, editable for `ADMIN`), `insurer_not_in_catalog`, `insurer_ambiguous`. The user-facing text is built by the frontend.
 
 ---
 
