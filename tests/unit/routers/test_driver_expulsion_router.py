@@ -137,3 +137,77 @@ class TestUpdateExpelledIdentity:
 
         assert response.status_code == 409
         assert response.json()["code"] == "driver_expelled"
+
+
+class TestExpelDriver:
+    """POST /management/drivers/{id}/expel."""
+
+    def test_expel_sets_status_reason_date_and_owner(self, authorized_client):
+        response = authorized_client.post(f"{DRIVERS}/DRV-002/expel", json={"reason": f"  {_REASON}  "})
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "EXPELLED"
+        detail = authorized_client.get(f"{DRIVERS}/DRV-002").json()
+        assert detail["status"] == "EXPELLED"
+        assert detail["expulsion"]["reason"] == _REASON
+        assert detail["expulsion"]["expelledBy"] == "testuser"
+        assert datetime.fromisoformat(detail["expulsion"]["expelledAt"]).date() == datetime.now(UTC).date()
+
+    def test_detail_of_a_driver_that_is_not_expelled_has_no_expulsion(self, authorized_client):
+        assert authorized_client.get(f"{DRIVERS}/DRV-001").json()["expulsion"] is None
+
+    @pytest.mark.parametrize("reason", ["short", "   too short   ", "x" * 501])
+    def test_reason_length_is_checked_after_trimming(self, authorized_client, reason):
+        response = authorized_client.post(f"{DRIVERS}/DRV-002/expel", json={"reason": reason})
+
+        assert response.status_code == 422
+        assert authorized_client.driver_repo.get_by_id("DRV-002").status == DriverStatus.INACTIVE
+
+    @pytest.mark.parametrize("reason", ["x" * 10, "x" * 500])
+    def test_reason_length_bounds_are_accepted(self, authorized_client, reason):
+        assert authorized_client.post(f"{DRIVERS}/DRV-002/expel", json={"reason": reason}).status_code == 200
+
+    def test_reason_is_required(self, authorized_client):
+        assert authorized_client.post(f"{DRIVERS}/DRV-002/expel", json={}).status_code == 422
+
+    @pytest.mark.parametrize("fixture", ["admin_authorized_client", "employee_authorized_client"])
+    def test_only_an_owner_can_expel(self, request, fixture):
+        client = request.getfixturevalue(fixture)
+
+        response = client.post(f"{DRIVERS}/DRV-002/expel", json={"reason": _REASON})
+
+        assert response.status_code == 403
+        assert client.driver_repo.get_by_id("DRV-002").status == DriverStatus.INACTIVE
+
+    def test_requires_auth(self, client):
+        assert client.post(f"{DRIVERS}/DRV-002/expel", json={"reason": _REASON}).status_code == 401
+
+    def test_unknown_driver(self, authorized_client):
+        assert authorized_client.post(f"{DRIVERS}/NOPE/expel", json={"reason": _REASON}).status_code == 404
+
+    def test_soft_deleted_driver_is_not_found(self, authorized_client):
+        authorized_client.driver_repo.get_by_id("DRV-002").deleted_at = datetime(2026, 11, 1, tzinfo=UTC)
+
+        assert authorized_client.post(f"{DRIVERS}/DRV-002/expel", json={"reason": _REASON}).status_code == 404
+
+    def test_archived_driver_can_be_expelled_and_stays_expelled_when_unarchived(self, authorized_client):
+        response = authorized_client.post(f"{DRIVERS}/DRV-003/expel", json={"reason": _REASON})
+        authorized_client.patch(f"{DRIVERS}/DRV-003/unarchive")
+
+        assert response.status_code == 200
+        assert authorized_client.driver_repo.get_by_id("DRV-003").status == DriverStatus.EXPELLED
+
+    def test_expelling_twice_keeps_the_original_expulsion(self, authorized_client):
+        original = _expel(authorized_client)
+
+        response = authorized_client.post(f"{DRIVERS}/DRV-002/expel", json={"reason": "Another reason entirely"})
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "driver_already_expelled"
+        assert (original.expulsion_reason, original.expelled_at) == (_REASON, datetime(2026, 11, 1, tzinfo=UTC))
+
+    def test_reason_is_not_logged(self, authorized_client, caplog):
+        with caplog.at_level(logging.DEBUG):
+            authorized_client.post(f"{DRIVERS}/DRV-002/expel", json={"reason": _REASON})
+
+        assert _REASON not in caplog.text

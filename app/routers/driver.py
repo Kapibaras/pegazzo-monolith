@@ -8,6 +8,7 @@ from app.enum.auth import Role
 from app.schemas.driver import (
     DriverCreateSchema,
     DriverDetailResponseSchema,
+    DriverExpelSchema,
     DriverListQuerySchema,
     DriverListResponseSchema,
     DriverPatchSchema,
@@ -72,6 +73,21 @@ def change_driver_status(
 ) -> DriverResponseSchema:
     """Change a driver's operational status."""
     return service.change_driver_status(driver_id, body)
+
+
+@router.post(
+    "/{driver_id}/expel",
+    response_model=DriverResponseSchema,
+    status_code=status.HTTP_200_OK,
+)
+def expel_driver(
+    driver_id: str = Path(..., description="Driver id"),
+    body: DriverExpelSchema = Body(..., description="Expulsion reason"),
+    service: DriverService = Depends(ServiceFactory.driver_service),
+    user: AuthUser = Depends(RequiresAuth([Role.OWNER])),
+) -> DriverResponseSchema:
+    """Expel a driver permanently; the CURP and license number can never be registered again."""
+    return service.expel_driver(driver_id, body, user.username)
 
 
 @router.patch(
