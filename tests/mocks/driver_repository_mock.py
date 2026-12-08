@@ -5,6 +5,7 @@ from app.enum.crm import DriverSortBy, DriverStatus
 from app.models.contract import Contract
 from app.models.document import Document
 from app.models.driver import Driver
+from app.repositories.driver import normalize_identifier
 from tests.mocks.search import ranked_matches
 
 _SEED_DRIVERS = [
@@ -145,6 +146,20 @@ class DriverRepositoryMock:
 
     def get_by_license_number(self, license_number: str) -> Driver | None:
         return next((d for d in self.drivers if d.license_number == license_number), None)
+
+    def find_expelled(self, identification_number: str | None, license_number: str | None) -> Driver | None:
+        curp = normalize_identifier(identification_number) if identification_number else None
+        license_key = normalize_identifier(license_number) if license_number else None
+        matches = [
+            d
+            for d in self.drivers
+            if d.status == DriverStatus.EXPELLED
+            and (
+                (curp is not None and normalize_identifier(d.identification_number) == curp)
+                or (license_key is not None and normalize_identifier(d.license_number) == license_key)
+            )
+        ]
+        return max(matches, key=lambda d: d.expelled_at, default=None)
 
     def get_active_contract_for_driver(self, driver_id: str) -> Contract | None:
         today = datetime.now(tz=UTC).date()
