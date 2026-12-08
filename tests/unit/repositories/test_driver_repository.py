@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock, call
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from app.errors.database import DBOperationError
 from app.models.driver import Driver
@@ -66,3 +67,33 @@ class TestSoftDeleteDriver:
             self.repository.soft_delete_driver(self.driver)
 
         self.db.rollback.assert_called_once()
+
+
+@pytest.mark.usefixtures("driver_repository_test_setup")
+class TestFindExpelled:
+    """Normalized lookup of expelled drivers."""
+
+    def _where(self) -> str:
+        criteria = self.db.query.return_value.filter.call_args.args
+        return " AND ".join(
+            str(c.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})) for c in criteria
+        )
+
+    def test_without_identifiers_does_not_query(self):
+        assert self.repository.find_expelled(None, "") is None
+        self.db.query.assert_not_called()
+
+    def test_compares_normalized_values_of_expelled_drivers(self):
+        self.repository.find_expelled("aaaa 010101-hdf", "lic-001")
+
+        where = self._where()
+        assert "driver.status = 'EXPELLED'" in where
+        assert "replace(replace(upper(driver.identification_number), ' ', ''), '-', '') = 'AAAA010101HDF'" in where
+        assert "replace(replace(upper(driver.license_number), ' ', ''), '-', '') = 'LIC001'" in where
+        assert "deleted_at" not in where
+        assert "archived_at" not in where
+
+    def test_only_the_given_identifier_is_compared(self):
+        self.repository.find_expelled(None, "LIC001")
+
+        assert "identification_number" not in self._where()

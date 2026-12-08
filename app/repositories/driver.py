@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -28,6 +28,16 @@ from app.utils.logging_config import logger
 from .abstract import DBRepository
 from .owned_documents import delete_address_proofs
 from .search import ranked_search, set_word_similarity_threshold, word_match
+
+
+def normalize_identifier(value: str) -> str:
+    """Upper-case a CURP or license number and drop its spaces and hyphens."""
+    return value.upper().replace(" ", "").replace("-", "")
+
+
+def _normalized(column):
+    return func.replace(func.replace(func.upper(column), " ", ""), "-", "")
+
 
 _DRIVER_SORT_COLUMNS = {
     DriverSortBy.NAME: Driver.name,
@@ -64,6 +74,25 @@ class DriverRepository(DBRepository):
     def get_by_license_number(self, license_number: str) -> Driver | None:
         """Retrieve a driver by license number."""
         return self.db.query(Driver).filter(Driver.license_number == license_number).first()
+
+    def find_expelled(self, identification_number: str | None, license_number: str | None) -> Driver | None:
+        """Return the most recently expelled driver matching the normalized CURP or license number.
+
+        Archived and soft-deleted drivers are included.
+        """
+        conditions = []
+        if identification_number:
+            conditions.append(_normalized(Driver.identification_number) == normalize_identifier(identification_number))
+        if license_number:
+            conditions.append(_normalized(Driver.license_number) == normalize_identifier(license_number))
+        if not conditions:
+            return None
+        return (
+            self.db.query(Driver)
+            .filter(Driver.status == DriverStatus.EXPELLED, or_(*conditions))
+            .order_by(Driver.expelled_at.desc())
+            .first()
+        )
 
     def create_driver(self, driver: Driver) -> Driver:
         """Persist a new driver to the database."""

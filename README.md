@@ -314,6 +314,32 @@ RUN_GEMINI_INTEGRATION=1 GEMINI_SAMPLE_TYPE=ine GEMINI_SAMPLE_FILES="front.jpg;b
 
 ---
 
+## 🚫 Driver expulsion and re-registration block
+
+An `OWNER` can expel a driver permanently. The CURP and the license number of an expelled driver can never be registered again, even after the driver is archived or deleted. There is no reinstatement.
+
+| Endpoint | Roles | Result |
+|---|---|---|
+| `POST /management/drivers/{id}/expel` with `{"reason": "..."}` (10 to 500 characters after trimming) | `OWNER` | Sets `status = EXPELLED`, `expelled_at`, `expelled_by` and `expulsion_reason` |
+| `POST /management/drivers/expelled/check` with `{"curp": "...", "licenseNumber": "..."}` (at least one) | `OWNER`, `ADMIN` | `{"expelled": true, "expelledAt": "...", "reason": "..."}` or `{"expelled": false}` |
+| `GET /management/drivers/{id}` | every role that reads the detail | `expulsion: {expelledAt, reason, expelledBy}`, `null` when not expelled |
+| `GET /management/drivers?status=EXPELLED` | as the list | Expelled drivers |
+
+The check receives the identifiers in the body, never in the URL, so the CURP does not reach access logs. The registration form calls it as soon as the documents fill the CURP and license number.
+
+Rules:
+
+- The lookup compares the CURP and the license number upper-cased and without spaces or hyphens, and includes archived and soft-deleted drivers (`DriverRepository.find_expelled`). When several expelled drivers match, the most recent expulsion is returned.
+- `DriverService.ensure_not_expelled(curp, license_number)` raises `409 driver_expelled`; driver creation calls it before the uniqueness checks, and every registration flow must call it too.
+- Creating a driver with `status = EXPELLED` → `400 driver_status_not_assignable`; the only way to expel is the expel endpoint.
+- `PATCH .../status` can neither set nor leave `EXPELLED` (including `EXPELLED` → `EXPELLED`) → `400 driver_status_expelled_locked`.
+- `PATCH /management/drivers/{id}`: changing the CURP or the license number of an expelled driver → `400 driver_expelled_identity_locked` (other fields stay editable); giving another driver the identity of an expelled one → `409 driver_expelled`.
+- Expelling an expelled driver → `400 driver_already_expelled` (the original expulsion is kept). An archived driver can be expelled; unarchiving keeps `EXPELLED`.
+- Deleting an expelled (archived) driver always soft-deletes it, even without history, so the block stays.
+- Guarantors are not checked. The CURP, the license number and the reason are never logged.
+
+---
+
 ## 📂 Project Structure
 
 ```txt

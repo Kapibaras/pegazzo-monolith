@@ -2,13 +2,18 @@ from datetime import UTC, datetime
 
 from sqlalchemy.exc import IntegrityError
 
-from app.enum.crm import ImageEntityType
+from app.enum.crm import DriverStatus, ImageEntityType
 from app.errors.database import DBOperationError
 from app.errors.driver import (
+    DriverAlreadyExpelledException,
+    DriverExpelledException,
+    DriverExpelledIdentityLockedException,
     DriverHasActiveContractException,
     DriverIdAlreadyExistsException,
     DriverNotArchivedException,
     DriverNotFoundException,
+    DriverStatusExpelledLockedException,
+    DriverStatusNotAssignableException,
     IdentificationNumberAlreadyExistsException,
     LicenseNumberAlreadyExistsException,
     LicenseValidityInPastException,
@@ -21,6 +26,9 @@ from app.schemas.driver import (
     AssignedCarSchema,
     DriverCreateSchema,
     DriverDetailResponseSchema,
+    DriverExpelledCheckResponseSchema,
+    DriverExpelSchema,
+    DriverExpulsionSchema,
     DriverListQuerySchema,
     DriverListResponseSchema,
     DriverPatchSchema,
@@ -66,10 +74,35 @@ class DriverService:
             pagination=PaginationSchema.build(params.page, params.limit, total),
         )
 
+    def ensure_not_expelled(self, identification_number: str | None, license_number: str | None) -> None:
+        """Raise ``DriverExpelledException`` when the CURP or the license number belongs to an expelled driver."""
+        if self.repository.find_expelled(identification_number, license_number) is not None:
+            raise DriverExpelledException
+
+    def check_expelled(
+        self,
+        identification_number: str | None,
+        license_number: str | None,
+    ) -> DriverExpelledCheckResponseSchema:
+        """Return whether the CURP or the license number belongs to an expelled driver (the latest expulsion)."""
+        driver = self.repository.find_expelled(identification_number, license_number)
+        if driver is None:
+            return DriverExpelledCheckResponseSchema(expelled=False)
+        return DriverExpelledCheckResponseSchema(
+            expelled=True,
+            expelled_at=driver.expelled_at,
+            reason=driver.expulsion_reason,
+        )
+
     def create_driver(self, data: DriverCreateSchema) -> Driver:
         """Create a new driver with validations."""
+        if data.status == DriverStatus.EXPELLED:
+            raise DriverStatusNotAssignableException
+
         if data.license_validity is not None and data.license_validity.date() < datetime.now(UTC).date():
             raise LicenseValidityInPastException
+
+        self.ensure_not_expelled(data.identification_number, data.license_number)
 
         if self.repository.get_by_identification_number(data.identification_number):
             raise IdentificationNumberAlreadyExistsException(data.identification_number)
@@ -166,12 +199,21 @@ class DriverService:
                 agency_image=car.agency_image,
             )
 
+        expulsion = None
+        if driver.status == DriverStatus.EXPELLED:
+            expulsion = DriverExpulsionSchema(
+                expelled_at=driver.expelled_at,
+                reason=driver.expulsion_reason,
+                expelled_by=driver.expelled_by,
+            )
+
         return DriverDetailResponseSchema(
             **DriverResponseSchema.model_validate(driver).model_dump(),
             documents=documents,
             guarantors=guarantors,
             garages=garages,
             assigned_car=assigned_car,
+            expulsion=expulsion,
         )
 
     def update_driver(self, driver_id: str, data: DriverPatchSchema) -> Driver:
@@ -187,6 +229,19 @@ class DriverService:
             and data.license_validity.date() < datetime.now(UTC).date()
         ):
             raise LicenseValidityInPastException
+
+        new_curp = (
+            data.identification_number
+            if data.identification_number is not None and data.identification_number != driver.identification_number
+            else None
+        )
+        new_license = (
+            data.license_number if data.license_number is not None and data.license_number != driver.license_number else None
+        )
+        if new_curp or new_license:
+            if driver.status == DriverStatus.EXPELLED:
+                raise DriverExpelledIdentityLockedException(driver_id)
+            self.ensure_not_expelled(new_curp, new_license)
 
         if (
             data.identification_number is not None
@@ -229,11 +284,29 @@ class DriverService:
             r2.soft_delete_documents_best_effort(self.repository.delete_address_proof(driver_id))
         return updated
 
+    def expel_driver(self, driver_id: str, data: DriverExpelSchema, expelled_by: str) -> Driver:
+        """Expel a driver permanently, recording when, why and by whom."""
+        driver = self.repository.get_by_id(driver_id)
+        if not driver:
+            raise DriverNotFoundException(driver_id)
+
+        if driver.status == DriverStatus.EXPELLED:
+            raise DriverAlreadyExpelledException(driver_id)
+
+        driver.status = DriverStatus.EXPELLED
+        driver.expelled_at = datetime.now(UTC)
+        driver.expulsion_reason = data.reason
+        driver.expelled_by = expelled_by
+        return self.repository.update(driver)
+
     def change_driver_status(self, driver_id: str, data: DriverStatusSchema) -> Driver:
         """Change a driver's operational status."""
         driver = self.repository.get_by_id(driver_id)
         if not driver:
             raise DriverNotFoundException(driver_id)
+
+        if DriverStatus.EXPELLED in (driver.status, data.status):
+            raise DriverStatusExpelledLockedException(driver_id)
 
         if driver.status == data.status:
             return driver
@@ -266,9 +339,10 @@ class DriverService:
     def delete_driver(self, driver_id: str) -> ActionSuccess:
         """Delete an archived driver.
 
-        Drivers with history (contracts, events or incidences) are soft-deleted and keep all their
-        data. Drivers without history are permanently deleted with cascade cleanup; the files of
-        their deleted documents are moved to the `deleted/` storage prefix (best effort).
+        Drivers with history (contracts, events or incidences) and expelled drivers are soft-deleted
+        and keep all their data, so an expulsion keeps blocking the re-registration. Other drivers are
+        permanently deleted with cascade cleanup; the files of their deleted documents are moved to the
+        `deleted/` storage prefix (best effort).
         """
         driver = self.repository.get_by_id(driver_id)
         if not driver:
@@ -276,6 +350,10 @@ class DriverService:
 
         if driver.archived_at is None:
             raise DriverNotArchivedException(driver_id)
+
+        if driver.status == DriverStatus.EXPELLED:
+            self.repository.soft_delete_driver(driver)
+            return ActionSuccess(message=f"Driver '{driver_id}' was deleted (expulsion preserved)")
 
         if self.repository.has_history(driver_id):
             self.repository.soft_delete_driver(driver)

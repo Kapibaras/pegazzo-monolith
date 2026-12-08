@@ -42,6 +42,7 @@ class DriverStatus(StrEnum):
     ACTIVE = "ACTIVE"
     INACTIVE = "INACTIVE"
     SUSPENDED = "SUSPENDED"
+    EXPELLED = "EXPELLED"
 
 
 class DocumentExpiryStatus(StrEnum):
