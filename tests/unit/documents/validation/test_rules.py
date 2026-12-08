@@ -119,6 +119,13 @@ class TestClabeRule:
     def test_clabe(self, value, check, normalized, reason):
         _assert(clabe(value), check, normalized, reason)
 
+    @pytest.mark.parametrize("value", ["O02010077777777771", "002O10077777777771"])
+    def test_look_alike_is_corrected_when_the_format_fails(self, value):
+        _assert(clabe(value), CORRECTED, "002010077777777771")
+
+    def test_two_letters_are_not_corrected(self):
+        _assert(clabe("OO2010077777777771"), FAIL, "OO2010077777777771", ValidationReason.FORMAT)
+
     def test_superscript_digit_fails_without_crashing(self):
         _assert(clabe("00218070012122345²"), FAIL, "00218070012122345²", ValidationReason.FORMAT)
 

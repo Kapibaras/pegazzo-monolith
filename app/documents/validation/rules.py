@@ -99,17 +99,26 @@ def vin(raw: str) -> Outcome:
     return _passed(value)
 
 
+def _has_clabe_control_digit(value: str) -> bool:
+    return _digits(value, 18).check is FieldCheck.PASS and clabe_control_digit(value) == value[17]
+
+
 def clabe(raw: str) -> Outcome:
-    """CLABE: 18 digits, Banxico control digit and a bank code present in the Banxico catalog."""
+    """CLABE: 18 digits (look-alike correction when a letter is read), Banxico control digit and a known bank code."""
     outcome = _digits(compact(raw), 18)
-    if outcome.check is FieldCheck.FAIL:
+    value, check = outcome.value, FieldCheck.PASS
+    if outcome.reason is ValidationReason.FORMAT and len(value) == 18:
+        corrected = lookalike_correction(value, "D" * 18, _has_clabe_control_digit)
+        if corrected is None:
+            return outcome
+        value, check = corrected, FieldCheck.CORRECTED
+    elif outcome.check is FieldCheck.FAIL:
         return outcome
-    value = outcome.value
     if clabe_control_digit(value) != value[17]:
         return _failed(value, ValidationReason.CHECK_DIGIT)
     if clabe_bank_name(value) is None:
         return _failed(value, ValidationReason.UNKNOWN_BANK)
-    return _passed(value)
+    return Outcome(check, value)
 
 
 def plate(raw: str) -> Outcome:
