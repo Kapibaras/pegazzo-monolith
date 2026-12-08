@@ -1,0 +1,15 @@
+{
+  "source": "probe",
+  "captured_on": "2026-12-06",
+  "code": 404,
+  "status": "NOT_FOUND",
+  "message": "models/gemini-0.0-does-not-exist is not found for API version v1beta, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.",
+  "details": {
+    "error": {
+      "code": 404,
+      "message": "models/gemini-0.0-does-not-exist is not found for API version v1beta, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.",
+      "status": "NOT_FOUND"
+    }
+  },
+  "expected_class": "configuration"
+}

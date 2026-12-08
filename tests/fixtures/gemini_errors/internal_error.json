@@ -1,0 +1,16 @@
+{
+  "source": "synthetic",
+  "captured_on": null,
+  "code": 500,
+  "status": "INTERNAL",
+  "message": "An internal error has occurred.",
+  "details": {
+    "error": {
+      "code": 500,
+      "message": "An internal error has occurred.",
+      "status": "INTERNAL"
+    }
+  },
+  "expected_class": "transient",
+  "note": "Built from the documented error format; not triggered against the API."
+}

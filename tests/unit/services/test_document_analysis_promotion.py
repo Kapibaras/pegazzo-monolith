@@ -394,8 +394,9 @@ class TestManualEntry:
 
         assert result.documents[0].verified_by == "admin1"
 
-    def test_wrong_document_is_not_allowed(self, analysis_db, service):
-        analysis = _analysis(analysis_db, status="rejected", reason="wrong_document")
+    @pytest.mark.parametrize("reason", ["wrong_document", "cross_check_conflict"])
+    def test_wrong_or_contradicting_document_is_not_allowed(self, analysis_db, service, reason):
+        analysis = _analysis(analysis_db, status="rejected", reason=reason)
 
         with pytest.raises(ManualEntryNotAllowedException) as exc:
             _promote(service, manual=[analysis.id])

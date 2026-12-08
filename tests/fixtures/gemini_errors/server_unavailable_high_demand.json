@@ -1,0 +1,15 @@
+{
+  "source": "poc",
+  "captured_on": "2026-10-01",
+  "code": 503,
+  "status": "UNAVAILABLE",
+  "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+  "details": {
+    "error": {
+      "code": 503,
+      "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "status": "UNAVAILABLE"
+    }
+  },
+  "expected_class": "transient"
+}

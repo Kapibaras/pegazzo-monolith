@@ -1,0 +1,30 @@
+{
+  "source": "probe",
+  "captured_on": "2026-12-06",
+  "code": 400,
+  "status": "INVALID_ARGUMENT",
+  "message": "API key not valid. Please pass a valid API key.",
+  "details": {
+    "error": {
+      "code": 400,
+      "message": "API key not valid. Please pass a valid API key.",
+      "status": "INVALID_ARGUMENT",
+      "details": [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          "reason": "API_KEY_INVALID",
+          "domain": "googleapis.com",
+          "metadata": {
+            "service": "generativelanguage.googleapis.com"
+          }
+        },
+        {
+          "@type": "type.googleapis.com/google.rpc.LocalizedMessage",
+          "locale": "en-US",
+          "message": "API key not valid. Please pass a valid API key."
+        }
+      ]
+    }
+  },
+  "expected_class": "configuration"
+}

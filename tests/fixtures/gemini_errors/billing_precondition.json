@@ -1,0 +1,16 @@
+{
+  "source": "synthetic",
+  "captured_on": null,
+  "code": 400,
+  "status": "FAILED_PRECONDITION",
+  "message": "Gemini API free tier is not available in your country. Please enable billing on your project in Google AI Studio.",
+  "details": {
+    "error": {
+      "code": 400,
+      "message": "Gemini API free tier is not available in your country. Please enable billing on your project in Google AI Studio.",
+      "status": "FAILED_PRECONDITION"
+    }
+  },
+  "expected_class": "quota_or_billing",
+  "note": "Built from the documented error format; not triggered against the API."
+}

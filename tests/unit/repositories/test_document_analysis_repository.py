@@ -114,6 +114,84 @@ class TestDocumentAnalysisRepository:
         db.rollback.assert_called_once()
 
 
+class TestAnalysisClaim:
+    """Reads, the atomic claim and the save of the analysis endpoint."""
+
+    def test_get_and_get_many(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        first, second = repo.create(_new()), repo.create(_new())
+
+        assert repo.get(first.id).id == first.id
+        assert repo.get(uuid.uuid4()) is None
+        assert {a.id for a in repo.get_many([first.id, second.id, uuid.uuid4()])} == {first.id, second.id}
+        assert repo.get_many([]) == []
+
+    @pytest.mark.parametrize("status", ["uploaded", "failed"])
+    def test_claims_uploaded_and_failed(self, analysis_db, status):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new(status=status))
+        now = datetime.now(UTC)
+
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2)) is True
+
+        claimed = repo.get(analysis.id)
+        assert claimed.status == "analyzing"
+        assert claimed.attempts == 1
+        assert claimed.analysis_started_at is not None
+
+    def test_second_claim_loses(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new())
+        now = datetime.now(UTC)
+
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2)) is True
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2)) is False
+        assert repo.get(analysis.id).attempts == 1
+
+    def test_stale_claim_is_claimable(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new())
+        then = datetime.now(UTC) - timedelta(minutes=10)
+        repo.claim(analysis.id, then, then - timedelta(minutes=2))
+        now = datetime.now(UTC)
+
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2)) is True
+        assert repo.get(analysis.id).attempts == 2
+
+    @pytest.mark.parametrize("status", ["analyzed", "rejected", "consumed"])
+    def test_finished_analyses_are_not_claimable(self, analysis_db, status):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new(status=status))
+        now = datetime.now(UTC)
+
+        assert repo.claim(analysis.id, now, now) is False
+
+    def test_save_persists_the_result(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new())
+        analysis.status = "analyzed"
+        analysis.result = {"status_code": 200, "body": {}}
+
+        repo.save(analysis)
+
+        other = sessionmaker(bind=analysis_db.get_bind())()
+        stored = other.get(DocumentAnalysis, analysis.id)
+        assert stored.status == "analyzed"
+        assert stored.result == {"status_code": 200, "body": {}}
+
+    @pytest.mark.parametrize("method", ["claim", "save"])
+    def test_failures_roll_back(self, method):
+        db = Mock(spec=Session)
+        db.commit.side_effect = RuntimeError("db down")
+        repo = DocumentAnalysisRepository(db)
+        args = (uuid.uuid4(), datetime.now(UTC), datetime.now(UTC)) if method == "claim" else (_new(),)
+
+        with pytest.raises(DBOperationError):
+            getattr(repo, method)(*args)
+
+        db.rollback.assert_called_once()
+
+
 class TestDocumentRepositoryCommitFlag:
     """``commit=False`` joins the caller's transaction; the default keeps committing."""
 

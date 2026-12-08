@@ -1,26 +1,68 @@
+import json
+import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
+import anyio.from_thread
 from botocore.exceptions import ClientError
+from sqlalchemy import inspect as sa_inspect
 
 from app.auth import AuthUser
-from app.config.constants import DocumentConfig
-from app.documents.registry import REGISTRATION_DOCUMENT_TYPES, get_max_files, is_ai_analyzable, is_valid_for_entity
+from app.config import AI
+from app.config.constants import AnalysisConfig, DocumentConfig
+from app.documents.analysis import (
+    FAILURE_RESPONSES,
+    NO_MANUAL_ENTRY_REASONS,
+    AnalysisOutcome,
+    failure_code,
+    rejected_body,
+    respond,
+    success_body,
+    unavailable_body,
+)
+from app.documents.extraction import DocumentExtractor, ExtractionFile
+from app.documents.extraction.classifier import classify_provider_error
+from app.documents.extraction.retry import ExtractionRun, extract_with_retries
+from app.documents.quality import QualityGate
+from app.documents.registry import (
+    REGISTRATION_DOCUMENT_TYPES,
+    get_doc_type_spec,
+    get_max_files,
+    is_ai_analyzable,
+    is_valid_for_entity,
+)
+from app.documents.validation import validate_level1
+from app.documents.validation.engine import Level1Result
+from app.documents.validation.level2 import validate_level2
 from app.enum.auth import Role
 from app.enum.crm import DocumentEntityType
-from app.enum.document import AnalysisStatus, DocumentAnalysisStatus, DocumentCategory, DocumentErrorReason
+from app.enum.document import (
+    AnalysisEntityType,
+    AnalysisErrorCode,
+    AnalysisStatus,
+    DocumentAnalysisStatus,
+    DocumentCategory,
+    DocumentErrorReason,
+)
 from app.errors.document import InvalidContentTypeException
 from app.errors.document_analysis import (
     AnalysisConsumedException,
     AnalysisDuplicatedException,
     AnalysisFileChangedException,
+    AnalysisFileInvalidException,
     AnalysisFileMissingException,
+    AnalysisInProgressException,
     AnalysisNotAnalyzedException,
     AnalysisNotFoundException,
+    DeclaredTypeMismatchException,
     DocumentTypeNotAllowedException,
+    DocumentTypeNotAnalyzableException,
     EmptyFileException,
+    EntityNotFoundException,
     FileTooLargeException,
     ManualEntryNotAllowedException,
     ManualEntryRequiresOwnerException,
@@ -35,6 +77,7 @@ from app.schemas.document_analysis import (
     AnalysisUploadSchema,
     AnalysisUploadUrlRequestSchema,
     AnalysisUploadUrlResponseSchema,
+    AnalyzeRequestSchema,
 )
 from app.storage import r2
 from app.utils.logging_config import logger
@@ -104,19 +147,332 @@ def _prefill_expiry(analysis: DocumentAnalysis) -> datetime | None:
     return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
 
+@dataclass(frozen=True)
+class AnalysisContext:
+    """What the analysis use case needs besides the analysis repository: provider, quality gate and lookups."""
+
+    extractor: DocumentExtractor
+    quality_gate: QualityGate
+    load_entity: Callable[[AnalysisEntityType, str], Any]
+    insurer_catalog: Callable[[], list[tuple[int, str]]]
+
+
+def entity_loader(car_repository: Any, driver_repository: Any, guarantor_repository: Any) -> Callable[..., Any]:
+    """Return a lookup of the existing car, driver, guarantor or associate of an analysis context."""
+
+    def load(entity_type: AnalysisEntityType, entity_id: str) -> Any:
+        if entity_type is AnalysisEntityType.CAR:
+            return car_repository.get_by_id(entity_id)
+        if entity_type is AnalysisEntityType.DRIVER:
+            return driver_repository.get_by_id(entity_id)
+        if not entity_id.isdigit():
+            return None
+        if entity_type is AnalysisEntityType.GUARANTOR:
+            return guarantor_repository.get_by_id(int(entity_id))
+        return car_repository.get_associate_by_id(int(entity_id))
+
+    return load
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+def _store_usage(analysis: DocumentAnalysis, run: ExtractionRun, model_version: str | None) -> None:
+    analysis.model_version = model_version or analysis.model_version
+    analysis.input_tokens = run.input_tokens
+    analysis.output_tokens = run.output_tokens
+    analysis.estimated_cost = run.estimated_cost
+    analysis.duration_ms = run.duration_ms
+    analysis.analyzed_at = datetime.now(UTC)
+
+
+class AnalysisLog:
+    """One structured log line per analysis request; never extracted values, file contents or URLs."""
+
+    def __init__(self, data: AnalyzeRequestSchema):
+        self.entry: dict[str, Any] = {
+            "analysis_id": str(data.analysis_id),
+            "declared_type": data.declared_type,
+            "entity_type": data.entity_type.value,
+            "steps_ms": {},
+            "attempts": 0,
+        }
+        self.attempts = 0
+        self.alert: str | None = None
+
+    def step(self, name: str, started: float) -> None:
+        """Record the duration of one step."""
+        self.entry["steps_ms"][name] = int((time.monotonic() - started) * 1000)
+
+    def provider_error(self, error: Exception, error_class: Any, alert: str | None) -> None:
+        """Record the provider error identifiers (never document data)."""
+        self.entry["error_class"] = str(error_class)
+        self.entry["provider_code"] = getattr(error, "status_code", None)
+        self.entry["provider_status"] = getattr(error, "provider_status", None)
+        self.entry["provider_reason"] = getattr(error, "provider_reason", None)
+        self.alert = alert
+
+    def emit(self, started: float, outcome: str, status_code: int) -> None:
+        """Write the log line."""
+        self.entry["attempts"] = self.attempts
+        self.entry["outcome"] = outcome
+        self.entry["status_code"] = status_code
+        self.entry["duration_ms"] = int((time.monotonic() - started) * 1000)
+        if self.alert:
+            self.entry["alert"] = self.alert
+            logger.error("document_analysis %s", json.dumps(self.entry))
+        elif self.entry.get("error_class") == "content_blocked":
+            logger.warning("document_analysis %s", json.dumps(self.entry))
+        else:
+            logger.info("document_analysis %s", json.dumps(self.entry))
+
+
 def _can_be_entered_manually(analysis: DocumentAnalysis) -> bool:
     if analysis.status == AnalysisStatus.FAILED.value:
         return True
-    return analysis.status == AnalysisStatus.REJECTED.value and analysis.reason != DocumentErrorReason.WRONG_DOCUMENT
+    return analysis.status == AnalysisStatus.REJECTED.value and analysis.reason not in NO_MANUAL_ENTRY_REASONS
 
 
 class DocumentAnalysisService:
     """Service for temporary document analyses."""
 
-    def __init__(self, repository: DocumentAnalysisRepository, document_repository: DocumentRepository):
-        """Initialize the service; both repositories must share the request session (one transaction)."""
+    def __init__(
+        self,
+        repository: DocumentAnalysisRepository,
+        document_repository: DocumentRepository,
+        context: AnalysisContext | None = None,
+    ):
+        """Initialize the service; repositories must share the request session (one transaction)."""
         self.repository = repository
         self.document_repository = document_repository
+        self.context = context
+
+    def analyze(self, data: AnalyzeRequestSchema, caller: AuthUser) -> AnalysisOutcome:
+        """Analyze an uploaded document within the request and return the status and body of the response.
+
+        A stored result is returned without calling the provider again; ``manual_entry_allowed`` is computed for
+        the caller on every response.
+        """
+        started = time.monotonic()
+        log = AnalysisLog(data)
+        analysis = self.repository.get(data.analysis_id)
+        if analysis is None or analysis.created_by != caller.username:
+            raise AnalysisNotFoundException(data.analysis_id)
+        self._check_request(analysis, data)
+
+        if analysis.status == AnalysisStatus.CONSUMED.value:
+            raise AnalysisConsumedException(analysis.id)
+        if analysis.status in {AnalysisStatus.ANALYZED.value, AnalysisStatus.REJECTED.value} and analysis.result:
+            outcome = AnalysisOutcome(analysis.result["status_code"], analysis.result["body"])
+            log.emit(started, "stored", outcome.status_code)
+            return respond(outcome, caller.role, analysis.status, analysis.reason)
+
+        now = datetime.now(UTC)
+        stale_before = now - timedelta(seconds=AnalysisConfig.CLAIM_STALE_SECONDS)
+        in_progress = analysis.status == AnalysisStatus.ANALYZING.value and (
+            analysis.analysis_started_at is None or _as_utc(analysis.analysis_started_at) >= stale_before
+        )
+        if in_progress:
+            raise AnalysisInProgressException(analysis.id)
+        if analysis.status == AnalysisStatus.FAILED.value and (analysis.attempts or 0) >= AI.MAX_ANALYSIS_RUNS:
+            outcome = AnalysisOutcome(
+                409,
+                unavailable_body(
+                    AnalysisErrorCode.ANALYSIS_ATTEMPTS_EXCEEDED,
+                    "The document could not be analyzed after several tries; upload it again",
+                ),
+            )
+            log.emit(started, "attempts_exceeded", outcome.status_code)
+            return respond(outcome, caller.role, analysis.status, analysis.reason)
+
+        step = time.monotonic()
+        self._check_files(analysis)
+        entity = self._entity(data)
+        siblings = self._siblings(data, caller)
+        log.step("preconditions", step)
+
+        if not self.repository.claim(analysis.id, now, stale_before):
+            raise AnalysisInProgressException(analysis.id)
+        analysis = self.repository.get(analysis.id)
+
+        try:
+            outcome = self._run(analysis, data, entity, siblings, log)
+        except Exception:
+            analysis.status = AnalysisStatus.FAILED.value
+            analysis.reason = DocumentErrorReason.PROVIDER_UNAVAILABLE.value
+            self.repository.save(analysis)
+            log.emit(started, "error", 500)
+            raise
+        log.emit(started, analysis.status, outcome.status_code)
+        return respond(outcome, caller.role, analysis.status, analysis.reason)
+
+    @staticmethod
+    def _check_request(analysis: DocumentAnalysis, data: AnalyzeRequestSchema) -> None:
+        if data.declared_type != analysis.declared_type:
+            raise DeclaredTypeMismatchException(data.declared_type, analysis.declared_type)
+        if not is_ai_analyzable(data.declared_type) or not (get_doc_type_spec(data.declared_type) or {}).get("fields"):
+            raise DocumentTypeNotAnalyzableException(data.declared_type)
+        if not is_valid_for_entity(data.declared_type, data.entity_type.value):
+            raise DocumentTypeNotAllowedException(data.declared_type, f"a {data.entity_type.value}")
+
+    @staticmethod
+    def _check_files(analysis: DocumentAnalysis) -> None:
+        for index, file in enumerate(analysis.files):
+            stored = r2.head_document(file["key"])
+            if stored is None:
+                raise AnalysisFileMissingException(analysis.id, index)
+            if stored.content_type != file["content_type"] or stored.size != file["size"]:
+                raise AnalysisFileInvalidException(analysis.id, index)
+
+    def _entity(self, data: AnalyzeRequestSchema) -> dict[str, Any] | None:
+        if data.entity_id is None:
+            return None
+        entity = self.context.load_entity(data.entity_type, data.entity_id)
+        if entity is None:
+            raise EntityNotFoundException(data.entity_type.value, data.entity_id)
+        return {column.key: getattr(entity, column.key) for column in sa_inspect(entity).mapper.column_attrs}
+
+    def _siblings(self, data: AnalyzeRequestSchema, caller: AuthUser) -> dict[str, Level1Result]:
+        ids = [i for i in dict.fromkeys(data.related_analysis_ids) if i != data.analysis_id]
+        usable = [
+            a
+            for a in self.repository.get_many(ids)
+            if a.created_by == caller.username
+            and a.status == AnalysisStatus.ANALYZED.value
+            and (a.result or {}).get("level1") is not None
+        ]
+        ignored = len(ids) - len(usable)
+        if ignored:
+            logger.info("Analysis %s ignored %d related analyses", data.analysis_id, ignored)
+        siblings: dict[str, Level1Result] = {}
+        newest: dict[str, datetime] = {}
+        for related in usable:
+            analyzed_at = _as_utc(related.analyzed_at) if related.analyzed_at else datetime.min.replace(tzinfo=UTC)
+            if related.declared_type in siblings:
+                logger.info("Analysis %s has several related %s analyses", data.analysis_id, related.declared_type)
+                if analyzed_at <= newest[related.declared_type]:
+                    continue
+            siblings[related.declared_type] = Level1Result.from_dict(related.result["level1"])
+            newest[related.declared_type] = analyzed_at
+        return siblings
+
+    def _run(
+        self,
+        analysis: DocumentAnalysis,
+        data: AnalyzeRequestSchema,
+        entity: dict[str, Any] | None,
+        siblings: dict[str, Level1Result],
+        log: "AnalysisLog",
+    ) -> AnalysisOutcome:
+        step = time.monotonic()
+        files = []
+        stored_files = []
+        for index, file in enumerate(analysis.files):
+            try:
+                downloaded = r2.download_document(file["key"])
+            except ClientError as ex:
+                if r2.is_not_found(ex):
+                    raise AnalysisFileMissingException(analysis.id, index) from ex
+                raise
+            files.append(ExtractionFile(downloaded.data, file["content_type"]))
+            stored_files.append({**file, "etag": downloaded.etag})
+        analysis.files = stored_files
+        log.step("download", step)
+
+        step = time.monotonic()
+        checked = []
+        for file in files:
+            quality = self.context.quality_gate.check(file.data, file.mime_type, data.declared_type)
+            if quality.reasons:
+                log.step("quality", step)
+                return self._store_rejection(analysis, quality.reasons[0], [], None)
+            checked.append(ExtractionFile(quality.data, file.mime_type))
+        log.step("quality", step)
+
+        step = time.monotonic()
+        run = anyio.from_thread.run(
+            partial(
+                extract_with_retries,
+                self.context.extractor,
+                checked,
+                data.declared_type,
+                analysis_id=str(analysis.id),
+            ),
+        )
+        log.step("extraction", step)
+        log.attempts = run.attempts
+        if run.error is not None:
+            return self._store_failure(analysis, run, log)
+
+        step = time.monotonic()
+        result = run.result
+        level1 = validate_level1(result, data.declared_type)
+        validation = validate_level2(
+            level1,
+            result,
+            data.declared_type,
+            entity_type=data.entity_type.value,
+            siblings=siblings,
+            entity=entity,
+            insurer_catalog=self.context.insurer_catalog(),
+        )
+        log.step("validation", step)
+
+        analysis.detected_type = result.detected_type
+        analysis.extracted_fields = validation.to_dict()["fields"]
+        _store_usage(analysis, run, result.model_version)
+        stored = {"unreadable_fields": result.unreadable_fields, "level1": level1.to_dict()}
+        if validation.acceptable:
+            analysis.status = AnalysisStatus.ANALYZED.value
+            analysis.reason = None
+            analysis.prefill = {**validation.prefill, "expiry_date": validation.expiry_date}
+            outcome = AnalysisOutcome(
+                200,
+                success_body(str(analysis.id), data.declared_type, result.detected_type, validation),
+            )
+        else:
+            analysis.status = AnalysisStatus.REJECTED.value
+            analysis.reason = validation.rejection_reason.value
+            analysis.prefill = None
+            outcome = AnalysisOutcome(422, rejected_body(analysis.reason, validation.rejected_fields))
+        analysis.result = {"status_code": outcome.status_code, "body": outcome.body, **stored}
+        step = time.monotonic()
+        self.repository.save(analysis)
+        log.step("persist", step)
+        return outcome
+
+    def _store_rejection(
+        self,
+        analysis: DocumentAnalysis,
+        reason: str,
+        fields: list[str],
+        detail: str | None,
+    ) -> AnalysisOutcome:
+        outcome = AnalysisOutcome(422, rejected_body(reason, fields, detail))
+        analysis.status = AnalysisStatus.REJECTED.value
+        analysis.reason = reason
+        analysis.prefill = None
+        analysis.analyzed_at = datetime.now(UTC)
+        analysis.result = {"status_code": outcome.status_code, "body": outcome.body}
+        self.repository.save(analysis)
+        return outcome
+
+    def _store_failure(self, analysis: DocumentAnalysis, run: ExtractionRun, log: "AnalysisLog") -> AnalysisOutcome:
+        error = run.error
+        error_class = classify_provider_error(error)
+        response = FAILURE_RESPONSES[error_class]
+        log.provider_error(error, error_class, response.alert)
+        _store_usage(analysis, run, None)
+        if response.analysis_status is AnalysisStatus.REJECTED:
+            return self._store_rejection(analysis, response.reason.value, [], response.detail)
+        outcome = AnalysisOutcome(response.status_code, unavailable_body(failure_code(response), response.detail))
+        analysis.status = AnalysisStatus.FAILED.value
+        analysis.reason = response.reason.value
+        analysis.prefill = None
+        analysis.result = {"status_code": outcome.status_code, "body": outcome.body}
+        self.repository.save(analysis)
+        return outcome
 
     def request_upload_urls(
         self,

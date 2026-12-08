@@ -55,7 +55,7 @@ class TestValidationBlock:
         spec = SPECS[name]
         fields = set(spec.get("fields", {}))
         for entity_type, mapping in spec["form_mapping"].items():
-            assert entity_type in spec["allowed_entity_types"] or (name, entity_type) == ("ine", "associate")
+            assert entity_type in spec["allowed_entity_types"]
             for source in mapping.values():
                 sources, transform = mapping_sources(source)
 

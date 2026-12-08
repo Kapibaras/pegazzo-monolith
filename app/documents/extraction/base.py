@@ -20,6 +20,7 @@ class ExtractionOptions:
 
     analysis_id: str | None = None
     attempt: int = 1
+    timeout_seconds: float | None = None
     media_resolution: MediaResolution | None = None
     thinking_level: ThinkingLevel | None = None
 

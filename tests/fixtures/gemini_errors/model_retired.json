@@ -1,0 +1,9 @@
+{
+  "source": "poc",
+  "captured_on": "2026-10-01",
+  "code": 404,
+  "status": "NOT_FOUND",
+  "message": "This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.6-flash for the latest features and improvements.",
+  "details": null,
+  "expected_class": "configuration"
+}

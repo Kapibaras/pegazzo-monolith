@@ -1,6 +1,8 @@
 from datetime import datetime
 from uuid import UUID
 
+from sqlalchemy import and_, or_
+
 from app.enum.document import AnalysisStatus
 from app.errors.database import DBOperationError
 from app.models.document_analysis import DocumentAnalysis
@@ -22,6 +24,63 @@ class DocumentAnalysisRepository(DBRepository):
             self.db.rollback()
             logger.error("Error creating document analysis %s: %s", analysis.id, ex)
             raise DBOperationError("Error creating document analysis in the database") from ex
+        return analysis
+
+    def get(self, analysis_id: UUID) -> DocumentAnalysis | None:
+        """Return the analysis with the given id, read fresh from the database."""
+        return self.db.query(DocumentAnalysis).filter(DocumentAnalysis.id == analysis_id).populate_existing().first()
+
+    def get_many(self, analysis_ids: list[UUID]) -> list[DocumentAnalysis]:
+        """Return the analyses with the given ids (unknown ids are skipped)."""
+        if not analysis_ids:
+            return []
+        return self.db.query(DocumentAnalysis).filter(DocumentAnalysis.id.in_(analysis_ids)).all()
+
+    def claim(self, analysis_id: UUID, now: datetime, stale_before: datetime) -> bool:
+        """Atomically mark an analysis as ``analyzing`` and count the run; return whether this caller got it.
+
+        Claimable: ``uploaded``, ``failed`` or an ``analyzing`` claim started before *stale_before*. Commits, so no
+        lock is held while the provider is called.
+        """
+        try:
+            claimed = (
+                self.db.query(DocumentAnalysis)
+                .filter(
+                    DocumentAnalysis.id == analysis_id,
+                    or_(
+                        DocumentAnalysis.status.in_([AnalysisStatus.UPLOADED.value, AnalysisStatus.FAILED.value]),
+                        and_(
+                            DocumentAnalysis.status == AnalysisStatus.ANALYZING.value,
+                            DocumentAnalysis.analysis_started_at < stale_before,
+                        ),
+                    ),
+                )
+                .update(
+                    {
+                        DocumentAnalysis.status: AnalysisStatus.ANALYZING.value,
+                        DocumentAnalysis.analysis_started_at: now,
+                        DocumentAnalysis.attempts: DocumentAnalysis.attempts + 1,
+                    },
+                    synchronize_session=False,
+                )
+            )
+            self.db.commit()
+        except Exception as ex:
+            self.db.rollback()
+            logger.error("Error claiming document analysis %s: %s", analysis_id, ex)
+            raise DBOperationError("Error updating document analysis in the database") from ex
+        return claimed == 1
+
+    def save(self, analysis: DocumentAnalysis) -> DocumentAnalysis:
+        """Commit the changes of an analysis (own transaction: the analysis endpoint saves nothing else)."""
+        try:
+            self.db.add(analysis)
+            self.db.commit()
+            self.db.refresh(analysis)
+        except Exception as ex:
+            self.db.rollback()
+            logger.error("Error saving document analysis %s: %s", analysis.id, ex)
+            raise DBOperationError("Error updating document analysis in the database") from ex
         return analysis
 
     def get_many_for_update(self, analysis_ids: list[UUID]) -> dict[UUID, DocumentAnalysis]:

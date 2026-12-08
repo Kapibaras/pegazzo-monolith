@@ -1,0 +1,15 @@
+{
+  "source": "probe",
+  "captured_on": "2026-12-06",
+  "code": 400,
+  "status": "INVALID_ARGUMENT",
+  "message": "Unable to process input image. Please retry or report in https://developers.generativeai.google/guide/troubleshooting",
+  "details": {
+    "error": {
+      "code": 400,
+      "message": "Unable to process input image. Please retry or report in https://developers.generativeai.google/guide/troubleshooting",
+      "status": "INVALID_ARGUMENT"
+    }
+  },
+  "expected_class": "input"
+}

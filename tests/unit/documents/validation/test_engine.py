@@ -3,6 +3,7 @@ import pytest
 from app.documents.extraction.base import ExtractionResult
 from app.documents.registry import get_doc_type_spec
 from app.documents.validation import NON_BLOCKING_REASONS, validate_level1
+from app.documents.validation.engine import FieldResult, Level1Result
 from app.enum.document import ExpirySource, FieldCheck, ValidationReason
 
 CIRCULATION_CARD = {
@@ -327,3 +328,22 @@ class TestContract:
 
         assert result.fields == {}
         assert result.reasons == []
+
+
+class TestSerialization:
+    """Level-1 results survive a round trip through their stored form."""
+
+    def test_round_trip(self):
+        result = Level1Result(
+            fields={
+                "curp": FieldResult("PELJ800101HNLRPN09", FieldCheck.CORRECTED, raw_value="PELJ8OO101HNLRPN09"),
+                "vin": FieldResult("X", FieldCheck.FAIL, reason=ValidationReason.VIN_CHECK_DIGIT),
+                "plate": FieldResult("ABC1234", FieldCheck.CONFLICT, reference_value="ABC1235"),
+            },
+            reasons=[ValidationReason.TYPE_MISMATCH],
+        )
+
+        assert Level1Result.from_dict(result.to_dict()) == result
+
+    def test_empty_dict(self):
+        assert Level1Result.from_dict({}) == Level1Result(fields={}, reasons=[])
