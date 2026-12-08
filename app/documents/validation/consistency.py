@@ -62,6 +62,12 @@ def run_consistency(checks: list[dict], values: Mapping[str, str]) -> list[Valid
     return list(dict.fromkeys(CHECKS[entry["check"]][1] for entry in failed_checks(checks, values)))
 
 
+def inconsistent_key_fields(checks: list[dict], values: Mapping[str, str], key_fields: list[str]) -> list[str]:
+    """Return the key fields of every failing check (a key field that contradicts another value rejects the document)."""
+    names = (name for entry in failed_checks(checks, values) for name in entry["fields"] if name in key_fields)
+    return list(dict.fromkeys(names))
+
+
 def distrusted_fields(checks: list[dict], values: Mapping[str, str]) -> dict[str, ValidationReason]:
     """Return the `distrust` field of every failing check (the value without a check digit) with the check reason."""
     return {entry["distrust"]: CHECKS[entry["check"]][1] for entry in failed_checks(checks, values) if "distrust" in entry}

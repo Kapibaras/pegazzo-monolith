@@ -5,7 +5,7 @@ from typing import Any
 from app.documents.extraction.base import ExtractionResult
 from app.documents.registry import get_doc_type_spec
 from app.documents.validation.acceptance import evaluate_acceptance, expiry_date
-from app.documents.validation.consistency import distrusted_fields
+from app.documents.validation.consistency import distrusted_fields, inconsistent_key_fields
 from app.documents.validation.cross_checks import run_cross_checks
 from app.documents.validation.engine import TRUSTED_CHECKS, FieldResult, Level1Result
 from app.documents.validation.mapping import build_prefill, form_mapping, mapping_sources
@@ -112,7 +112,8 @@ def validate_level2(
 
     *siblings* are the level-1 results of the other documents of the same registration, keyed by document type;
     *entity* holds the form fields of the existing entity; *insurer_catalog* is `(id, name)` of the insurers.
-    The `distrust` field of a failing consistency check is not prefilled nor cross-checked. Only failures of
+    A failing consistency check rejects the document when one of its fields is a key field; otherwise its
+    `distrust` field, if any, is not prefilled nor cross-checked. Only failures of
     fields that fill the form are warned. A document that is not acceptable gets no prefill and no warnings.
     """
     spec = get_doc_type_spec(declared_type) or {}
@@ -120,7 +121,9 @@ def validate_level2(
     key_fields = validation.get("key_fields", [])
     fields = _distrust_inconsistent(level1, validation.get("consistency", []))
     fields, findings = run_cross_checks(validation.get("cross_checks", []), fields, key_fields, siblings or {}, entity)
-    rejection_reason, rejected_fields = evaluate_acceptance(level1, key_fields)
+    trusted = {name: result.value for name, result in level1.fields.items() if result.check in TRUSTED_CHECKS}
+    inconsistent = inconsistent_key_fields(validation.get("consistency", []), trusted, key_fields)
+    rejection_reason, rejected_fields = evaluate_acceptance(level1, key_fields, inconsistent)
     prefill: dict[str, str | int] = {}
     warnings: list[ValidationWarning] = []
     if rejection_reason is None:

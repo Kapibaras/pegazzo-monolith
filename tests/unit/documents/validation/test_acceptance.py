@@ -81,6 +81,17 @@ class TestAcceptanceRule:
 
         assert evaluate_acceptance(level1, KEY_FIELDS) == (None, [])
 
+    def test_inconsistent_key_field_rejects(self):
+        assert evaluate_acceptance(_level1(), KEY_FIELDS, ["year"]) == (RejectionReason.VALIDATION_FAILED, ["year"])
+
+    def test_inconsistent_field_is_listed_once(self):
+        level1 = _level1(year=FieldResult("2033", FieldCheck.FAIL, reason=ValidationReason.OUT_OF_RANGE))
+
+        assert evaluate_acceptance(level1, KEY_FIELDS, ["year", "plate"]) == (
+            RejectionReason.VALIDATION_FAILED,
+            ["year", "plate"],
+        )
+
     def test_consistency_reasons_do_not_reject(self):
         assert evaluate_acceptance(_level1([ValidationReason.DATES_OUT_OF_ORDER]), KEY_FIELDS) == (None, [])
 

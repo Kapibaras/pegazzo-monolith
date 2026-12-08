@@ -1,3 +1,5 @@
+import pytest
+
 from app.documents.extraction.base import ExtractionResult
 from app.documents.validation import FieldResult, Level1Result, validate_level1, validate_level2
 from app.enum.document import ExpirySource, FieldCheck, RejectionReason, ValidationReason, ValidationWarningCode
@@ -290,33 +292,44 @@ class TestIneAndLicence:
 
         assert _codes(result) == [(ValidationWarningCode.CROSS_CHECK_DIFFERENCE, "full_name", None, "entity")]
 
-    def test_inconsistent_birth_date_is_not_warned_when_the_form_has_no_birth_date(self):
-        result = _validate({**INE, "date_of_birth": "27/04/1957"}, "ine", "driver")
+    @pytest.mark.parametrize("entity_type", ["driver", "associate"])
+    def test_birth_date_contradicting_the_curp_rejects_the_ine(self, entity_type):
+        result = _validate({**INE, "date_of_birth": "27/04/1957"}, "ine", entity_type)
+
+        assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
+        assert result.rejected_fields == ["curp"]
+        assert result.prefill == {}
+        assert result.warnings == []
+
+    def test_sex_contradicting_the_curp_rejects_the_ine(self):
+        result = _validate({**INE, "gender": "H"}, "ine", "driver")
+
+        assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
+        assert result.rejected_fields == ["curp"]
+
+    def test_inconsistency_between_non_key_fields_does_not_reject(self):
+        result = _validate({**INE, "clave_elector": "HRGRGL57042730M800"}, "ine", "associate")
 
         assert result.acceptable
-        assert result.fields["date_of_birth"].reason is ValidationReason.INCONSISTENT_BIRTH_DATE
-        assert _codes(result) == []
-
-    def test_birth_date_contradicting_the_curp_is_not_prefilled(self):
-        result = _validate({**INE, "date_of_birth": "27/04/1957"}, "ine", "associate")
-
-        assert result.fields["date_of_birth"].to_dict() == {
-            "value": "1957-04-27",
-            "check": "fail",
-            "raw_value": "27/04/1957",
-            "reason": "inconsistent_birth_date",
-        }
-        assert "birth_date" not in result.prefill
-        assert result.prefill["curp"] == "HEGG560427MVZRRL04"
-        assert _codes(result) == [
-            (ValidationWarningCode.FIELD_FAILED, "date_of_birth", ValidationReason.INCONSISTENT_BIRTH_DATE, None),
-        ]
+        assert result.prefill["birth_date"] == "1956-04-27"
 
     def test_missing_split_name_rejects_the_ine(self):
         result = _validate({**INE, "given_name": None}, "ine", "driver")
 
         assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
         assert result.rejected_fields == ["given_name"]
+
+
+class TestPolicyDates:
+    """Coverage dates are key fields of the policy."""
+
+    def test_reversed_coverage_dates_reject_the_policy(self):
+        policy = {**INSURANCE_POLICY, "coverage_start": "01/03/2025", "coverage_end": "01/03/2024"}
+
+        result = _validate(policy, "insurance_policy", "car", insurer_catalog=CATALOG)
+
+        assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
+        assert result.rejected_fields == ["coverage_start", "coverage_end"]
 
 
 class TestInvoice:
