@@ -26,6 +26,7 @@ from app.schemas.driver import (
     AssignedCarSchema,
     DriverCreateSchema,
     DriverDetailResponseSchema,
+    DriverExpelledCheckResponseSchema,
     DriverExpelSchema,
     DriverExpulsionSchema,
     DriverListQuerySchema,
@@ -77,6 +78,21 @@ class DriverService:
         """Raise ``DriverExpelledException`` when the CURP or the license number belongs to an expelled driver."""
         if self.repository.find_expelled(identification_number, license_number) is not None:
             raise DriverExpelledException
+
+    def check_expelled(
+        self,
+        identification_number: str | None,
+        license_number: str | None,
+    ) -> DriverExpelledCheckResponseSchema:
+        """Return whether the CURP or the license number belongs to an expelled driver (the latest expulsion)."""
+        driver = self.repository.find_expelled(identification_number, license_number)
+        if driver is None:
+            return DriverExpelledCheckResponseSchema(expelled=False)
+        return DriverExpelledCheckResponseSchema(
+            expelled=True,
+            expelled_at=driver.expelled_at,
+            reason=driver.expulsion_reason,
+        )
 
     def create_driver(self, data: DriverCreateSchema) -> Driver:
         """Create a new driver with validations."""

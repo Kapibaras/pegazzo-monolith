@@ -113,6 +113,32 @@ class DriverStatusSchema(BaseModel):
     status: DriverStatus
 
 
+class DriverExpelledCheckSchema(BaseModel):
+    """Request body for POST /management/drivers/expelled/check (at least one identifier is required)."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    curp: str | None = Field(default=None, min_length=1, max_length=30, description="CURP to check")
+    license_number: str | None = Field(default=None, min_length=1, max_length=30, description="License number to check")
+
+    @model_validator(mode="after")
+    def check_identifier(self) -> "DriverExpelledCheckSchema":
+        """Require the CURP, the license number or both."""
+        if not self.curp and not self.license_number:
+            raise ValueError("Send curp, licenseNumber or both")
+        return self
+
+
+class DriverExpelledCheckResponseSchema(BaseModel):
+    """Response for POST /management/drivers/expelled/check; date and reason only when expelled."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    expelled: bool
+    expelled_at: datetime | None = None
+    reason: str | None = None
+
+
 class DriverExpelSchema(BaseModel):
     """Request body for POST /management/drivers/{id}/expel."""
 
