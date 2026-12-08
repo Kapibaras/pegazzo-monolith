@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from app.enum.crm import DriverStatus, ImageEntityType
 from app.errors.database import DBOperationError
 from app.errors.driver import (
+    DriverAlreadyExpelledException,
     DriverExpelledException,
     DriverExpelledIdentityLockedException,
     DriverHasActiveContractException,
@@ -24,6 +25,8 @@ from app.schemas.driver import (
     AssignedCarSchema,
     DriverCreateSchema,
     DriverDetailResponseSchema,
+    DriverExpelSchema,
+    DriverExpulsionSchema,
     DriverListQuerySchema,
     DriverListResponseSchema,
     DriverPatchSchema,
@@ -179,12 +182,21 @@ class DriverService:
                 agency_image=car.agency_image,
             )
 
+        expulsion = None
+        if driver.status == DriverStatus.EXPELLED:
+            expulsion = DriverExpulsionSchema(
+                expelled_at=driver.expelled_at,
+                reason=driver.expulsion_reason,
+                expelled_by=driver.expelled_by,
+            )
+
         return DriverDetailResponseSchema(
             **DriverResponseSchema.model_validate(driver).model_dump(),
             documents=documents,
             guarantors=guarantors,
             garages=garages,
             assigned_car=assigned_car,
+            expulsion=expulsion,
         )
 
     def update_driver(self, driver_id: str, data: DriverPatchSchema) -> Driver:
@@ -254,6 +266,21 @@ class DriverService:
             # The proof of the old address is no longer valid: a new one has to be uploaded.
             r2.soft_delete_documents_best_effort(self.repository.delete_address_proof(driver_id))
         return updated
+
+    def expel_driver(self, driver_id: str, data: DriverExpelSchema, expelled_by: str) -> Driver:
+        """Expel a driver permanently, recording when, why and by whom."""
+        driver = self.repository.get_by_id(driver_id)
+        if not driver:
+            raise DriverNotFoundException(driver_id)
+
+        if driver.status == DriverStatus.EXPELLED:
+            raise DriverAlreadyExpelledException(driver_id)
+
+        driver.status = DriverStatus.EXPELLED
+        driver.expelled_at = datetime.now(UTC)
+        driver.expulsion_reason = data.reason
+        driver.expelled_by = expelled_by
+        return self.repository.update(driver)
 
     def change_driver_status(self, driver_id: str, data: DriverStatusSchema) -> Driver:
         """Change a driver's operational status."""
