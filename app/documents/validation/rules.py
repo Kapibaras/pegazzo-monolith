@@ -80,12 +80,19 @@ def rfc(raw: str) -> Outcome:
     return _with_correction(value, RFC_CLASSES[len(value)], RFC_PATTERN, is_valid_rfc)
 
 
+def _is_valid_vin(value: str) -> bool:
+    return bool(VIN_PATTERN.fullmatch(value)) and vin_check_digit(value) == value[8]
+
+
 def vin(raw: str) -> Outcome:
     """VIN: 17 characters without I, O or Q; a wrong position-9 check digit is the non-blocking `vin_check_digit`."""
     value = compact(raw)
     if len(value) != 17:
         return _failed(value, ValidationReason.LENGTH)
     if not VIN_PATTERN.fullmatch(value):
+        corrected = lookalike_correction(value, "A" * 17, _is_valid_vin)
+        if corrected is not None:
+            return Outcome(FieldCheck.CORRECTED, corrected)
         return _failed(value, ValidationReason.FORMAT)
     if vin_check_digit(value) != value[8]:
         return _failed(value, ValidationReason.VIN_CHECK_DIGIT)
