@@ -24,7 +24,7 @@ MONTHS = {
 _DATE_SEPARATORS = re.compile(r"[\s/\-.,]+")
 _DATE_CONNECTORS = re.compile(r"\bDEL?\b")
 _AMOUNT_NOISE = re.compile(r"\$|\bMXN\b|\bM\.?\s?N\.?(?=\s|$)|\s")
-_AMOUNT = re.compile(r"-?\d+(\.\d+)?")
+_AMOUNT = re.compile(r"-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?")
 _COMPACT_NOISE = re.compile(r"[\s\-.]")
 
 
@@ -85,5 +85,5 @@ def normalize_date(value: str) -> str | None:
 
 def normalize_amount(value: str) -> Decimal | None:
     """Return the amount as ``Decimal`` without `$`, `MXN`, `M.N.` or thousands separators, or ``None``."""
-    text = _AMOUNT_NOISE.sub("", value.upper()).replace(",", "")
-    return Decimal(text) if _AMOUNT.fullmatch(text) else None
+    text = _AMOUNT_NOISE.sub("", value.upper())
+    return Decimal(text.replace(",", "")) if _AMOUNT.fullmatch(text) else None

@@ -66,7 +66,7 @@ class TestNormalizeAmount:
     def test_recognized(self, value, expected):
         assert normalize_amount(value) == expected
 
-    @pytest.mark.parametrize("value", ["", "SIN VALOR", "12.5.0", "$", "1,2a"])
+    @pytest.mark.parametrize("value", ["", "SIN VALOR", "12.5.0", "$", "1,2a", "1234,56", "1.234,56", "1,00", "12,34,567"])
     def test_not_an_amount(self, value):
         assert normalize_amount(value) is None
 
