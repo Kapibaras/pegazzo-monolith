@@ -256,7 +256,7 @@ except Exception:
 finalize_promotion(result)  # best effort: deletes the temporary files
 ```
 
-Rules enforced by the promotion: analyzable types need `status = analyzed`; evidence-only types are promoted from `uploaded`; manual entry (`manual_analysis_ids`) requires `OWNER` and an analysis that is `failed`, or `rejected` for any reason except `wrong_document`. Analyzed documents are saved as `valid` and verified by the caller; manual and evidence-only ones as `not_analyzed` (manual ones verified by the owner).
+Rules enforced by the promotion: analyzable types need `status = analyzed`; evidence-only types are promoted from `uploaded`; manual entry (`manual_analysis_ids`) requires `OWNER` and an analysis that is `failed`, or `rejected` for any reason except `wrong_document` and `cross_check_conflict`. Analyzed documents are saved as `valid` and verified by the caller; manual and evidence-only ones as `not_analyzed` (manual ones verified by the owner).
 
 ---
 
@@ -298,14 +298,14 @@ Each attempt waits at most `min(GEMINI_TIMEOUT_SECONDS, remaining budget)`; no a
 
 | Status | When | Body |
 |---|---|---|
-| `200` | Acceptable document | `analysis_id`, `declared_type`, `detected_type`, `fields`, `prefill`, `warnings`, `expiry_date` |
+| `200` | Acceptable document | `analysis_id`, `declared_type`, `detected_type`, `fields`, `prefill`, `warnings` (each with `form_fields`), `expiry_date` |
 | `422` | Not acceptable (no prefill) | `detail`, `code: analysis_rejected`, `reason`, `fields`, `manual_entry_allowed` |
 | `503` | Could not be completed (the same id can be retried) | `detail`, `code`, `manual_entry_allowed` |
 | `409` | `analysis_consumed`, `analysis_in_progress`, `analysis_attempts_exceeded` (+ `manual_entry_allowed`) | `detail`, `code` |
 | `400` | `declared_type_mismatch`, `document_type_not_analyzable`, `document_type_not_allowed`, `analysis_file_missing`, `analysis_file_invalid` | `detail`, `code` |
 | `404` | `analysis_not_found`, `entity_not_found` | `detail`, `code` |
 
-`manual_entry_allowed` is `true` only for an `OWNER` and never when the reason is `wrong_document`.
+`manual_entry_allowed` is `true` only for an `OWNER` and never when the reason is `wrong_document` or `cross_check_conflict` (the data saved first wins).
 
 | Provider failure class | Analysis | Response | Ops |
 |---|---|---|---|
@@ -316,7 +316,7 @@ Each attempt waits at most `min(GEMINI_TIMEOUT_SECONDS, remaining budget)`; no a
 | `input` | `rejected` | `422 unreadable` | info |
 | `content_blocked` | `rejected` | `422 document_not_processable` | warning log with the block reason |
 
-Level-2 rejections (`wrong_document`, `missing_key_fields`, `validation_failed`) and quality reasons (`low_resolution`, `blurry`, `too_dark`, `too_bright`) are `422` too.
+Level-2 rejections (`wrong_document`, `missing_key_fields`, `validation_failed`, `cross_check_conflict`) and quality reasons (`low_resolution`, `blurry`, `too_dark`, `too_bright`) are `422` too.
 
 ### Persistence
 
@@ -329,7 +329,7 @@ One line per request, `document_analysis {json}`: analysis id, declared and enti
 ### Frontend flow
 
 1. `POST .../analysis/upload-url` → PUT each file to its URL.
-2. `POST .../analysis` with the `analysis_id`, the slot type and the form's `entity_type` (and the ids already analyzed in the same registration). Abort after about 65 s; on `409 analysis_in_progress` wait a few seconds and call again with the same id; on `503` offer "retry" (same id) and, if `manual_entry_allowed`, the manual entry.
+2. `POST .../analysis` with the `analysis_id`, the slot type and the form's `entity_type` (and the ids already analyzed in the same registration). Abort after about 65 s; on `409 analysis_in_progress` wait a few seconds and call again with the same id; on `422` / `503` show the reason and, if `manual_entry_allowed`, the manual entry (on `503` also "retry" with the same id). On `200`, show each warning on its `form_fields` inputs.
 3. Save the section with `analysis_ids` (or `manual_analysis_ids` for an owner's manual entry); the section promotes the analyses.
 
 ---

@@ -164,7 +164,12 @@ class TestAcceptable:
         assert data["prefill"]["vin"] == VIN
         assert data["fields"]["vin"] == {"value": VIN, "check": "pass"}
         assert data["expiry_date"] == "2027-03-15"
-        assert data["warnings"] == []
+        assert {warning["code"] for warning in data["warnings"]} == {"field_unverified"}
+        assert data["warnings"][0] == {
+            "code": "field_unverified",
+            "field": "engine_number",
+            "form_fields": ["engine_serial_number"],
+        }
         assert "manual_entry_allowed" not in data
 
     def test_persists_every_column(self, authorized_client, provider):
@@ -599,19 +604,19 @@ class TestRegistrationContext:
             **kwargs,
         )
 
-    @staticmethod
-    def _codes(response):
-        return {(w["code"], w.get("field")) for w in response.json()["warnings"]}
-
-    def test_related_card_produces_a_cross_check_warning(self, authorized_client, provider):
+    def test_related_card_with_another_vin_rejects_without_manual_entry(self, authorized_client, provider):
         card = self._card(authorized_client)
         policy = _analysis(authorized_client, "insurance_policy")
         provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
 
         response = authorized_client.post(URL, json=_body(policy, related_analysis_ids=[str(card.id)]))
 
-        assert response.status_code == 200
-        assert ("cross_check_conflict", "vin") in self._codes(response)
+        assert response.status_code == 422
+        data = response.json()
+        assert (data["reason"], data["fields"]) == ("cross_check_conflict", ["vin"])
+        assert data["manual_entry_allowed"] is False
+        stored = authorized_client.document_analysis_repo.analyses[policy.id]
+        assert (stored.status, stored.reason) == (AnalysisStatus.REJECTED.value, "cross_check_conflict")
 
     @pytest.mark.parametrize(
         "kwargs",
@@ -628,7 +633,6 @@ class TestRegistrationContext:
         )
 
         assert response.status_code == 200
-        assert ("cross_check_conflict", "vin") not in self._codes(response)
 
     def test_most_recent_related_analysis_of_a_type_wins(self, authorized_client, provider):
         old = self._card(authorized_client)
@@ -643,7 +647,7 @@ class TestRegistrationContext:
             json=_body(policy, related_analysis_ids=[str(new.id), str(old.id)]),
         )
 
-        assert ("cross_check_conflict", "vin") not in self._codes(response)
+        assert response.status_code == 200
 
     def test_existing_car_is_cross_checked(self, authorized_client, provider):
         authorized_client.car_repo.cars.append(Car(id="CAR-1", vin=VIN, plate="SMU123A"))
@@ -652,8 +656,8 @@ class TestRegistrationContext:
 
         response = authorized_client.post(URL, json=_body(policy, entity_id="CAR-1"))
 
-        assert response.status_code == 200
-        assert ("cross_check_conflict", "vin") in self._codes(response)
+        assert response.status_code == 422
+        assert response.json()["reason"] == "cross_check_conflict"
 
 
 @pytest.mark.usefixtures("storage")

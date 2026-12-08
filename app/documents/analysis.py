@@ -9,6 +9,7 @@ from app.enum.auth import Role
 from app.enum.document import AnalysisErrorCode, AnalysisStatus, DocumentErrorReason
 
 MANUAL_ENTRY_KEY = "manual_entry_allowed"
+NO_MANUAL_ENTRY_REASONS = frozenset({DocumentErrorReason.WRONG_DOCUMENT, DocumentErrorReason.CROSS_CHECK_CONFLICT})
 
 
 @dataclass(frozen=True)
@@ -74,12 +75,15 @@ FAILURE_RESPONSES: dict[ProviderErrorClass, FailureResponse] = {
 
 
 def manual_entry_allowed(role: Role, analysis_status: str, reason: str | None) -> bool:
-    """Return whether *role* may type the data of an analysis that ended in *analysis_status* with *reason*."""
+    """Return whether *role* may type the data of an analysis that ended in *analysis_status* with *reason*.
+
+    Never for another document or one that contradicts the saved data (``NO_MANUAL_ENTRY_REASONS``).
+    """
     if role != Role.OWNER:
         return False
     if analysis_status == AnalysisStatus.FAILED.value:
         return True
-    return analysis_status == AnalysisStatus.REJECTED.value and reason != DocumentErrorReason.WRONG_DOCUMENT
+    return analysis_status == AnalysisStatus.REJECTED.value and reason not in NO_MANUAL_ENTRY_REASONS
 
 
 def success_body(
