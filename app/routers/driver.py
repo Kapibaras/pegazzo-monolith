@@ -8,6 +8,8 @@ from app.enum.auth import Role
 from app.schemas.driver import (
     DriverCreateSchema,
     DriverDetailResponseSchema,
+    DriverExpelledCheckResponseSchema,
+    DriverExpelledCheckSchema,
     DriverExpelSchema,
     DriverListQuerySchema,
     DriverListResponseSchema,
@@ -48,6 +50,21 @@ def create_driver(
 ) -> DriverResponseSchema:
     """Register a new driver."""
     return service.create_driver(data=body)
+
+
+@router.post(
+    "/expelled/check",
+    response_model=DriverExpelledCheckResponseSchema,
+    response_model_exclude_none=True,
+    status_code=status.HTTP_200_OK,
+)
+def check_expelled_driver(
+    body: DriverExpelledCheckSchema = Body(..., description="CURP, license number or both"),
+    service: DriverService = Depends(ServiceFactory.driver_service),
+    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+) -> DriverExpelledCheckResponseSchema:
+    """Check whether a CURP or license number belongs to an expelled driver, before registering anyone."""
+    return service.check_expelled(body.curp, body.license_number)
 
 
 @router.get("/{driver_id}", response_model=DriverDetailResponseSchema, status_code=status.HTTP_200_OK)

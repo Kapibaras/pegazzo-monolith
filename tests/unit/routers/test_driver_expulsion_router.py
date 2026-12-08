@@ -271,3 +271,74 @@ class TestListExpelled:
 
         assert response.status_code == 200
         assert [d["id"] for d in response.json()["drivers"]] == ["DRV-002"]
+
+
+class TestExpelledCheck:
+    """POST /management/drivers/expelled/check."""
+
+    URL = f"{DRIVERS}/expelled/check"
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {"curp": _EXPELLED_CURP},
+            {"licenseNumber": _EXPELLED_LICENSE},
+            {"curp": "aaaa 010101-hdfxxx02"},
+            {"curp": "NEWW010101HDFXXX01", "licenseNumber": "lic-002"},
+        ],
+    )
+    def test_match(self, authorized_client, params):
+        _expel(authorized_client)
+
+        response = authorized_client.post(self.URL, json=params)
+
+        assert response.status_code == 200
+        assert response.json() == {"expelled": True, "expelledAt": "2026-11-01T00:00:00Z", "reason": _REASON}
+
+    def test_clean(self, authorized_client):
+        response = authorized_client.post(self.URL, json={"curp": _EXPELLED_CURP, "licenseNumber": "LIC002"})
+
+        assert response.status_code == 200
+        assert response.json() == {"expelled": False}
+
+    def test_archived_and_deleted_expelled_drivers_match(self, authorized_client):
+        _expel(authorized_client, "DRV-003")
+        _expel(authorized_client, "DRV-002", deleted_at=datetime(2026, 11, 3, tzinfo=UTC))
+
+        assert authorized_client.post(self.URL, json={"licenseNumber": "LIC003"}).json()["expelled"] is True
+        assert authorized_client.post(self.URL, json={"licenseNumber": "LIC002"}).json()["expelled"] is True
+
+    def test_most_recent_expulsion_wins(self, authorized_client):
+        _expel(authorized_client, "DRV-002", expelled_at=datetime(2026, 10, 1, tzinfo=UTC))
+        _expel(authorized_client, "DRV-003", expelled_at=datetime(2026, 11, 5, tzinfo=UTC), expulsion_reason="Later one")
+
+        response = authorized_client.post(self.URL, json={"curp": _EXPELLED_CURP, "licenseNumber": "LIC003"})
+
+        assert response.json()["reason"] == "Later one"
+
+    @pytest.mark.parametrize("params", [{}, {"curp": ""}, {"curp": None, "licenseNumber": None}])
+    def test_an_identifier_is_required(self, authorized_client, params):
+        assert authorized_client.post(self.URL, json=params).status_code == 422
+
+    def test_admin_allowed(self, admin_authorized_client):
+        assert admin_authorized_client.post(self.URL, json={"curp": _EXPELLED_CURP}).status_code == 200
+
+    def test_employee_forbidden(self, employee_authorized_client):
+        assert employee_authorized_client.post(self.URL, json={"curp": _EXPELLED_CURP}).status_code == 403
+
+    def test_requires_auth(self, client):
+        assert client.post(self.URL, json={"curp": _EXPELLED_CURP}).status_code == 401
+
+    def test_identifiers_are_not_logged(self, authorized_client, caplog):
+        _expel(authorized_client)
+
+        with caplog.at_level(logging.DEBUG):
+            authorized_client.post(self.URL, json={"curp": _EXPELLED_CURP, "licenseNumber": _EXPELLED_LICENSE})
+
+        assert _EXPELLED_CURP not in caplog.text
+        assert _EXPELLED_LICENSE not in caplog.text
+
+    def test_snake_case_license_number_is_accepted(self, authorized_client):
+        _expel(authorized_client)
+
+        assert authorized_client.post(self.URL, json={"license_number": "LIC002"}).json()["expelled"] is True
