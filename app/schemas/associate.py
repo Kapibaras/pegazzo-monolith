@@ -3,6 +3,12 @@ from pydantic import BaseModel, Field
 from app.schemas.car import CarSummarySchema
 
 
+class AssociateListQuerySchema(BaseModel):
+    """Query parameters for GET /management/cars/associate."""
+
+    search: str | None = Field(default=None, description="Filter by name or surnames")
+
+
 class AssociateSchema(BaseModel):
     """Schema for creating an associate."""
 

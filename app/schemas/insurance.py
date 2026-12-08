@@ -2,6 +2,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 
+class InsuranceListQuerySchema(BaseModel):
+    """Query parameters for GET /management/cars/insurance."""
+
+    search: str | None = Field(default=None, description="Filter by name")
+
+
 class InsuranceSchema(BaseModel):
     """Schema for creating an insurance provider."""
 

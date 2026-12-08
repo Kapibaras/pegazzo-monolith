@@ -1,10 +1,13 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Body, Depends, Path, Query, status
 
 from app.auth import AuthUser, RequiresAuth
-from app.dependencies import ServiceFactory
+from app.dependencies import ServiceFactory, reject_unknown_query_params
 from app.enum.auth import Role
 from app.schemas.associate import (
     AssociateDetailResponseSchema,
+    AssociateListQuerySchema,
     AssociatePatchSchema,
     AssociateResponseSchema,
     AssociateSchema,
@@ -33,14 +36,15 @@ def create_associate(
     "",
     response_model=list[AssociateResponseSchema],
     status_code=status.HTTP_200_OK,
+    dependencies=[reject_unknown_query_params(AssociateListQuerySchema)],
 )
 def list_associates(
-    search: str | None = Query(default=None, description="Filter by name or surnames"),
+    params: Annotated[AssociateListQuerySchema, Query()],
     service: AssociateService = Depends(ServiceFactory.associate_service),
     _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN, Role.EMPLOYEE])),
 ) -> list[AssociateResponseSchema]:
     """List all associates."""
-    return service.list_all(search=search)
+    return service.list_all(search=params.search)
 
 
 @router.get(

@@ -1,9 +1,16 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Body, Depends, Path, Query, status
 
 from app.auth import AuthUser, RequiresAuth
-from app.dependencies import ServiceFactory
+from app.dependencies import ServiceFactory, reject_unknown_query_params
 from app.enum.auth import Role
-from app.schemas.insurance import InsurancePatchSchema, InsuranceResponseSchema, InsuranceSchema
+from app.schemas.insurance import (
+    InsuranceListQuerySchema,
+    InsurancePatchSchema,
+    InsuranceResponseSchema,
+    InsuranceSchema,
+)
 from app.schemas.user import ActionSuccess
 from app.services.insurance import InsuranceService
 
@@ -28,14 +35,15 @@ def create_insurance(
     "",
     response_model=list[InsuranceResponseSchema],
     status_code=status.HTTP_200_OK,
+    dependencies=[reject_unknown_query_params(InsuranceListQuerySchema)],
 )
 def list_insurances(
-    search: str | None = Query(default=None, description="Filter by name"),
+    params: Annotated[InsuranceListQuerySchema, Query()],
     service: InsuranceService = Depends(ServiceFactory.insurance_service),
     _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN, Role.EMPLOYEE])),
 ) -> list[InsuranceResponseSchema]:
     """List all insurance providers."""
-    return service.list_all(search=search)
+    return service.list_all(search=params.search)
 
 
 @router.patch(

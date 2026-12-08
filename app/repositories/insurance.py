@@ -3,6 +3,7 @@ from app.models.car import Car, Insurance
 from app.utils.logging_config import logger
 
 from .abstract import DBRepository
+from .search import escape_like
 
 
 class InsuranceRepository(DBRepository):
@@ -20,7 +21,7 @@ class InsuranceRepository(DBRepository):
         """List all insurance providers, optionally filtered by name."""
         query = self.db.query(Insurance)
         if search:
-            query = query.filter(Insurance.name.ilike(f"%{search}%"))
+            query = query.filter(Insurance.name.ilike(f"%{escape_like(search)}%", escape="\\"))
         return query.all()
 
     def is_referenced_by_car(self, insurance_id: int) -> bool:

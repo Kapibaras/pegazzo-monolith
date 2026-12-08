@@ -1,3 +1,5 @@
+import pytest
+
 BASE_URL = "/pegazzo/management/cars/associate"
 
 
@@ -72,6 +74,11 @@ class TestAssociateRouter:
         response = authorized_client.get(BASE_URL, params={"search": "Nonexistent"})
         assert response.status_code == 200
         assert response.json() == []
+
+    @pytest.mark.parametrize("query", ["serch=Juan", "associate?search=Juan"])
+    def test_list_associates_rejects_unknown_query_params(self, authorized_client, query):
+        response = authorized_client.get(f"{BASE_URL}?{query}")
+        assert response.status_code == 422
 
     def test_list_associates_unauthenticated(self, client):
         response = client.get(BASE_URL)
