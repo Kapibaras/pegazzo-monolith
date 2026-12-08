@@ -115,6 +115,9 @@ class TestClabeRule:
     def test_clabe(self, value, check, normalized, reason):
         _assert(clabe(value), check, normalized, reason)
 
+    def test_superscript_digit_fails_without_crashing(self):
+        _assert(clabe("00218070012122345²"), FAIL, "00218070012122345²", ValidationReason.FORMAT)
+
 
 class TestPlateRule:
     """Permissive Mexican plate: 5 to 8 alphanumerics with a digit."""
@@ -170,7 +173,10 @@ class TestSimpleRules:
         assert year(str(next_year + 1)).reason is ValidationReason.OUT_OF_RANGE
         assert year("1899").reason is ValidationReason.OUT_OF_RANGE
 
-    @pytest.mark.parametrize(("value", "reason"), [("99", ValidationReason.LENGTH), ("20X4", ValidationReason.FORMAT)])
+    @pytest.mark.parametrize(
+        ("value", "reason"),
+        [("99", ValidationReason.LENGTH), ("20X4", ValidationReason.FORMAT), ("20²4", ValidationReason.FORMAT)],
+    )
     def test_year_format(self, value, reason):
         assert year(value).reason is reason
 
