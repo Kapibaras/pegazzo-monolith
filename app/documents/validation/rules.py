@@ -47,7 +47,7 @@ def _failed(value: str, reason: ValidationReason) -> Outcome:
 
 
 def _digits(value: str, length: int) -> Outcome:
-    if not value.isdigit():
+    if not value.isdecimal():
         return _failed(value, ValidationReason.FORMAT)
     if len(value) != length:
         return _failed(value, ValidationReason.LENGTH)
