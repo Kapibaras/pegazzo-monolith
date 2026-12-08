@@ -14,18 +14,20 @@ from app.enum.document import FieldCheck, RejectionReason, ValidationReason, Val
 
 @dataclass(frozen=True)
 class ValidationWarning:
-    """A warning for the form: stable code, field, level-1 reason and source of the cross-check reference."""
+    """A warning for the form: stable code, extracted field, form fields it fills, level-1 reason and source."""
 
     code: ValidationWarningCode
     field: str | None = None
     reason: ValidationReason | None = None
     source: str | None = None
+    form_fields: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        """Serializable form; only the attributes that are set."""
+        """Serializable form; `form_fields` is always present, the other attributes only when set."""
         data: dict[str, Any] = {"code": self.code.value}
         if self.field is not None:
             data["field"] = self.field
+        data["form_fields"] = list(self.form_fields)
         if self.reason is not None:
             data["reason"] = self.reason.value
         if self.source is not None:
@@ -67,6 +69,14 @@ def _failed_form_fields(fields: Mapping[str, FieldResult], mapping: Mapping[str,
     ]
 
 
+def _with_form_fields(warnings: list[ValidationWarning], mapping: Mapping[str, Any]) -> list[ValidationWarning]:
+    filled_by: dict[str, list[str]] = {}
+    for form_field, source in mapping.items():
+        for name in mapping_sources(source)[0]:
+            filled_by.setdefault(name, []).append(form_field)
+    return [replace(warning, form_fields=tuple(filled_by.get(warning.field or "", []))) for warning in warnings]
+
+
 def _distrust_inconsistent(level1: Level1Result, consistency: list[dict]) -> dict[str, FieldResult]:
     trusted = {name: result.value for name, result in level1.fields.items() if result.check in TRUSTED_CHECKS}
     fields = dict(level1.fields)
@@ -106,6 +116,7 @@ def validate_level2(
         warnings.extend(ValidationWarning(finding.code, finding.field, source=finding.source) for finding in findings)
         prefill, insurer_warnings = build_prefill(mapping, fields, insurer_catalog)
         warnings.extend(ValidationWarning(code, field) for code, field in insurer_warnings)
+        warnings = _with_form_fields(warnings, mapping)
     return AnalysisValidationResult(
         fields=fields,
         prefill=prefill,

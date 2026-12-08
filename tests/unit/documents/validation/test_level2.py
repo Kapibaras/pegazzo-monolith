@@ -337,7 +337,9 @@ class TestContract:
             "rejected_fields",
         }
         assert data["fields"]["rfc"] == {"value": "CLV0602102I4", "check": "corrected", "raw_value": "CLV060210214"}
-        assert data["warnings"] == [{"code": "field_failed", "field": "vin", "reason": "vin_check_digit"}]
+        assert data["warnings"] == [
+            {"code": "field_failed", "field": "vin", "form_fields": ["vin"], "reason": "vin_check_digit"},
+        ]
         assert data["acceptable"] is True
         assert data["rejection_reason"] is None
         assert data["rejected_fields"] == []
@@ -345,7 +347,16 @@ class TestContract:
     def test_to_dict_of_a_cross_check_warning(self):
         data = _validate(INE, "ine", "driver", entity={"name": "Gloria", "surnames": "Hernandes Garcia"}).to_dict()
 
-        assert data["warnings"] == [{"code": "cross_check_difference", "field": "full_name", "source": "entity"}]
+        assert data["warnings"] == [
+            {"code": "cross_check_difference", "field": "full_name", "form_fields": [], "source": "entity"},
+        ]
+
+    def test_warning_names_the_form_fields_it_fills(self):
+        result = _validate({**INE, "date_of_birth": "31/02/1956"}, "ine", "associate")
+
+        assert [warning.to_dict() for warning in result.warnings] == [
+            {"code": "field_failed", "field": "date_of_birth", "form_fields": ["birth_date"], "reason": "format"},
+        ]
 
     def test_to_dict_of_a_rejection(self):
         data = _validate(INE, "circulation_card", "car", detected_type="ine").to_dict()
