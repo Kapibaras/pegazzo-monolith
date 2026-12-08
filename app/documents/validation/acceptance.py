@@ -12,11 +12,15 @@ YEAR = re.compile(r"\d{4}")
 _ABSENT_REASONS = frozenset({ValidationReason.MISSING, ValidationReason.UNREADABLE})
 
 
-def evaluate_acceptance(level1: Level1Result, key_fields: list[str]) -> tuple[RejectionReason | None, list[str]]:
+def evaluate_acceptance(
+    level1: Level1Result,
+    key_fields: list[str],
+    inconsistent: list[str] = (),
+) -> tuple[RejectionReason | None, list[str]]:
     """Return why the document is not acceptable and the offending key fields, or ``(None, [])`` when it is.
 
-    Not acceptable on `type_mismatch`, or when a key field is missing, unreadable or failed for a reason outside
-    ``NON_BLOCKING_REASONS``. A `corrected` key field is acceptable.
+    Not acceptable on `type_mismatch`, or when a key field is missing, unreadable, failed for a reason outside
+    ``NON_BLOCKING_REASONS`` or is *inconsistent* (fails a consistency check). A `corrected` key field is acceptable.
     """
     if ValidationReason.TYPE_MISMATCH in level1.reasons:
         return RejectionReason.WRONG_DOCUMENT, []
@@ -28,6 +32,7 @@ def evaluate_acceptance(level1: Level1Result, key_fields: list[str]) -> tuple[Re
         and level1.fields[name].check is FieldCheck.FAIL
         and level1.fields[name].reason not in NON_BLOCKING_REASONS
     ]
+    failed.extend(name for name in inconsistent if name not in absent and name not in failed)
     if absent:
         return RejectionReason.MISSING_KEY_FIELDS, absent + failed
     if failed:
