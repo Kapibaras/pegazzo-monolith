@@ -78,10 +78,13 @@ def test_every_form_field_has_one_owner_document():
 @pytest.mark.parametrize(
     ("name", "key_fields"),
     [
-        ("circulation_card", ["plate", "vin", "brand", "model_line", "year"]),
+        (
+            "circulation_card",
+            ["plate", "vin", "engine_number", "brand", "model_line", "year", "owner_given_name", "owner_surnames"],
+        ),
         ("ine", ["curp", "given_name", "first_surname", "expiry_year"]),
         ("invoice", ["vin", "invoice_number"]),
-        ("invoice_letter", ["financier", "contract_number", "vin"]),
+        ("invoice_letter", ["contract_number", "vin"]),
         ("insurance_policy", ["insurer", "policy_number", "coverage_start", "coverage_end", "vin"]),
         ("tax_status_certificate", ["rfc", "full_name"]),
         ("credit_contract", []),

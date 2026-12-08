@@ -192,6 +192,13 @@ class TestRejections:
         assert result.prefill == {}
         assert _codes(result) == []
 
+    @pytest.mark.parametrize("name", ["engine_number", "owner_given_name", "owner_surnames"])
+    def test_card_without_engine_number_or_owner_is_rejected(self, name):
+        result = _validate({**CIRCULATION_CARD, name: None}, "circulation_card", "car")
+
+        assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
+        assert result.rejected_fields == [name]
+
     def test_failed_key_field(self):
         result = _validate({**CIRCULATION_CARD, "year": "2033"}, "circulation_card", "car")
 
