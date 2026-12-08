@@ -36,8 +36,8 @@ def strip_accents(value: str) -> str:
 
 
 def upper(value: str) -> str:
-    """Upper-case and collapse inner whitespace."""
-    return " ".join(value.split()).upper()
+    """Upper-case, collapse inner whitespace and fold compatibility characters (`２０²４` -> `2024`)."""
+    return " ".join(unicodedata.normalize("NFKC", value).split()).upper()
 
 
 def compact(value: str) -> str:

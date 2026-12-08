@@ -212,6 +212,27 @@ class TestFieldResults:
         assert result["brand"].to_dict() == {"value": "TOYOTA", "check": "unverified", "raw_value": "Toyota"}
         assert result["engine_number"].to_dict() == {"value": "2NR 1234567", "check": "unverified", "raw_value": "2nr  1234567"}
 
+    def test_full_width_digits_are_folded_before_the_rules(self):
+        fields = {**INE, "curp": "HEGG56\uff10\uff14\uff12\uff17MVZRRL04", "issue_year": "\uff12\uff10\uff12\uff13"}
+
+        result = validate_level1(_extraction(fields, "ine"), "ine").fields
+
+        assert (result["curp"].check, result["curp"].value) == (FieldCheck.PASS, "HEGG560427MVZRRL04")
+        assert (result["issue_year"].check, result["issue_year"].value) == (FieldCheck.PASS, "2023")
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("curp", "HEGG56\u0660\u0664\u0662\u0667MVZRRL04"),
+            ("postal_code", "\u0669\u0661\u0660\u0660\u0660"),
+            ("id_number", "IDMEX\u0661234567890"),
+        ],
+    )
+    def test_non_ascii_digits_fail_without_crashing(self, name, value):
+        result = validate_level1(_extraction({**INE, name: value}, "ine"), "ine")
+
+        assert (result.fields[name].check, result.fields[name].reason) == (FieldCheck.FAIL, ValidationReason.FORMAT)
+
     def test_failing_field(self):
         result = validate_level1(_extraction({**INE, "curp": "HEGG560427MVZRRL05"}, "ine"), "ine")
 
