@@ -82,11 +82,12 @@ class AnalysisStatus(StrEnum):
 
 
 class FieldCheck(StrEnum):
-    """Result of the level-1 validation of one extracted field."""
+    """Result of the validation of one extracted field (``conflict`` comes from the level-2 cross-checks)."""
 
     PASS = "pass"
     FAIL = "fail"
     CORRECTED = "corrected"
+    CONFLICT = "conflict"
     UNVERIFIED = "unverified"
 
 
@@ -108,3 +109,21 @@ class ValidationReason(StrEnum):
     AMOUNTS_MISMATCH = "amounts_mismatch"
     DATES_OUT_OF_ORDER = "dates_out_of_order"
     TYPE_MISMATCH = "type_mismatch"
+
+
+class RejectionReason(StrEnum):
+    """Why a document is not acceptable (the ``422`` reason of the analysis endpoint)."""
+
+    WRONG_DOCUMENT = "wrong_document"
+    MISSING_KEY_FIELDS = "missing_key_fields"
+    VALIDATION_FAILED = "validation_failed"
+    CROSS_CHECK_CONFLICT = "cross_check_conflict"
+
+
+class ValidationWarningCode(StrEnum):
+    """Stable code of a level-2 warning; the user-facing text is built by the frontend."""
+
+    FIELD_FAILED = "field_failed"
+    FIELD_UNVERIFIED = "field_unverified"
+    INSURER_NOT_IN_CATALOG = "insurer_not_in_catalog"
+    INSURER_AMBIGUOUS = "insurer_ambiguous"

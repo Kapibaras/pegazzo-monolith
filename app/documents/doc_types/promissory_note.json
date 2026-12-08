@@ -13,8 +13,10 @@
   "validation": {
     "key_fields": [],
     "rules": {},
-    "consistency": []
+    "consistency": [],
+    "cross_checks": []
   },
+  "form_mapping": {},
   "acceptance": {
     "min_expected_filled": 1.0,
     "min_accuracy": 0.9,

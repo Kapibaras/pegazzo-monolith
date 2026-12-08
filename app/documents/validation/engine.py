@@ -10,25 +10,29 @@ from app.enum.document import FieldCheck, ValidationReason
 
 NON_BLOCKING_REASONS = frozenset({ValidationReason.VIN_CHECK_DIGIT})
 
-_TRUSTED_CHECKS = frozenset({FieldCheck.PASS, FieldCheck.CORRECTED})
+TRUSTED_CHECKS = frozenset({FieldCheck.PASS, FieldCheck.CORRECTED})
+ABSENT_VALUES = frozenset({"NA", "N/A", "N.A.", "S/P", "NO APLICA", "SIN PLACAS"})
 
 
 @dataclass(frozen=True)
 class FieldResult:
-    """Level-1 result of one field: normalized value, check, value as read when it changed, and reason."""
+    """Result of one field: normalized value, check, value as read when it changed, reason and cross-check reference."""
 
     value: str | None
     check: FieldCheck
     raw_value: str | None = None
     reason: ValidationReason | None = None
+    reference_value: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        """Serializable form; `raw_value` and `reason` are present only when set."""
+        """Serializable form; `raw_value`, `reason` and `reference_value` are present only when set."""
         data: dict[str, Any] = {"value": self.value, "check": self.check.value}
         if self.raw_value is not None:
             data["raw_value"] = self.raw_value
         if self.reason is not None:
             data["reason"] = self.reason.value
+        if self.reference_value is not None:
+            data["reference_value"] = self.reference_value
         return data
 
 
@@ -63,7 +67,7 @@ def _validate_value(raw: str, rules: list[str]) -> FieldResult:
 def _validate_field(name: str, raw: str | None, unreadable: set[str], required: set[str], rules: list[str]) -> FieldResult:
     if name in unreadable:
         return FieldResult(None, FieldCheck.FAIL, reason=ValidationReason.UNREADABLE)
-    if raw is None or not raw.strip():
+    if raw is None or not raw.strip() or " ".join(raw.upper().split()) in ABSENT_VALUES:
         if name in required:
             return FieldResult(None, FieldCheck.FAIL, reason=ValidationReason.MISSING)
         return FieldResult(None, FieldCheck.UNVERIFIED, reason=ValidationReason.NOT_PRESENT)
@@ -82,6 +86,6 @@ def validate_level1(extraction: ExtractionResult, declared_type: str) -> Level1R
         for name in spec.get("fields", {})
     }
     reasons = [ValidationReason.TYPE_MISMATCH] if extraction.detected_type != declared_type else []
-    trusted = {name: result.value for name, result in fields.items() if result.check in _TRUSTED_CHECKS}
+    trusted = {name: result.value for name, result in fields.items() if result.check in TRUSTED_CHECKS}
     reasons.extend(run_consistency(validation.get("consistency", []), trusted))
     return Level1Result(fields=fields, reasons=reasons)

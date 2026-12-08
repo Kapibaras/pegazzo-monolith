@@ -8,6 +8,8 @@ from app.enum.document import ExpirySource, FieldCheck, ValidationReason
 CIRCULATION_CARD = {
     "document_type": "TARJETA DE CIRCULACION",
     "owner_name": "GABRIELA FLORES RUIZ",
+    "owner_given_name": "GABRIELA",
+    "owner_surnames": "FLORES RUIZ",
     "rfc": "GODE561231GR8",
     "plate": "SMU-123-A",
     "vin": "MR2BF8C30P0014382",
@@ -176,7 +178,7 @@ class TestMissingAndUnreadable:
 
         assert result.fields["curp"].to_dict() == {"value": None, "check": "fail", "reason": "unreadable"}
 
-    @pytest.mark.parametrize("name", ["curp", "clave_elector"])
+    @pytest.mark.parametrize("name", ["curp", "given_name", "clave_elector"])
     def test_absent_key_or_expected_field_is_missing_even_if_not_flagged(self, name):
         result = validate_level1(_extraction({**INE, name: None}, "ine"), "ine")
 
@@ -191,6 +193,12 @@ class TestMissingAndUnreadable:
         result = validate_level1(_extraction({**INE, "curp": "   "}, "ine"), "ine")
 
         assert result.fields["curp"].reason is ValidationReason.MISSING
+
+    @pytest.mark.parametrize("printed", ["NA", "n/a", "S/P", "No aplica", "SIN  PLACAS"])
+    def test_not_applicable_marker_counts_as_absent(self, printed):
+        result = validate_level1(_extraction({**INSURANCE_POLICY, "plates": printed}, "insurance_policy"), "insurance_policy")
+
+        assert result.fields["plates"].to_dict() == {"value": None, "check": "unverified", "reason": "not_present"}
 
 
 class TestFieldResults:
