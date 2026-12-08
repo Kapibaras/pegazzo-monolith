@@ -38,6 +38,7 @@ def driver_service_test_setup(request):
     mock_repository.get_by_id.return_value = None
     mock_repository.get_by_identification_number.return_value = None
     mock_repository.get_by_license_number.return_value = None
+    mock_repository.find_expelled.return_value = None
     mock_repository.next_folio_number.return_value = 7
     request.cls.service = DriverService(repository=mock_repository)
     request.cls.mock_repo = mock_repository
