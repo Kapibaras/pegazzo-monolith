@@ -2,6 +2,8 @@ from app.documents.extraction.base import ExtractionResult
 from app.documents.validation import FieldResult, Level1Result, validate_level1, validate_level2
 from app.enum.document import ExpirySource, FieldCheck, RejectionReason, ValidationReason, ValidationWarningCode
 
+UNVERIFIED = ValidationWarningCode.FIELD_UNVERIFIED
+
 VIN = "MR2BF8C30P0014382"
 CATALOG = [(1, "Quálitas"), (2, "AXA Seguros")]
 CIRCULATION_CARD = {
@@ -92,7 +94,15 @@ def _validate(fields: dict, declared_type: str, entity_type: str, *, detected_ty
 
 
 def _codes(result) -> list[tuple]:
-    return [(w.code, w.field, w.reason, w.source) for w in result.warnings]
+    return [(w.code, w.field, w.reason, w.source) for w in result.warnings if w.code is not UNVERIFIED]
+
+
+def _unverified(result) -> list[str]:
+    return [w.field for w in result.warnings if w.code is UNVERIFIED]
+
+
+def _dicts(result) -> list[dict]:
+    return [w.to_dict() for w in result.warnings if w.code is not UNVERIFIED]
 
 
 def _card_sibling() -> dict[str, Level1Result]:
@@ -118,7 +128,7 @@ class TestCirculationCard:
             "legal_owner_surnames": "FLORES RUIZ",
         }
         assert result.expiry_date == "2027-03-15"
-        assert result.warnings == []
+        assert _codes(result) == []
 
     def test_vin_check_digit_is_acceptable_prefilled_and_warned(self):
         result = _validate({**CIRCULATION_CARD, "vin": "MR2BF8C30P0014362"}, "circulation_card", "car")
@@ -132,7 +142,29 @@ class TestCirculationCard:
 
         assert result.acceptable
         assert result.fields["registration_number"].check is FieldCheck.FAIL
-        assert result.warnings == []
+        assert _codes(result) == []
+
+    def test_prefilled_fields_without_a_rule_are_warned(self):
+        result = _validate(CIRCULATION_CARD, "circulation_card", "car")
+
+        assert _unverified(result) == [
+            "engine_number",
+            "brand",
+            "model_line",
+            "passengers",
+            "owner_given_name",
+            "owner_surnames",
+        ]
+        assert result.warnings[0].to_dict() == {
+            "code": "field_unverified",
+            "field": "engine_number",
+            "form_fields": ["engine_serial_number"],
+        }
+
+    def test_only_form_fields_are_warned_as_unverified(self):
+        result = _validate(INE, "ine", "driver")
+
+        assert _unverified(result) == ["given_name", "first_surname", "second_surname"]
 
     def test_validity_word_has_no_expiry_date(self):
         assert _validate({**CIRCULATION_CARD, "validity": "CONDICIONADA"}, "circulation_card", "car").expiry_date is None
@@ -147,7 +179,7 @@ class TestRejections:
         assert not result.acceptable
         assert result.rejection_reason is RejectionReason.WRONG_DOCUMENT
         assert result.prefill == {}
-        assert result.warnings == []
+        assert _codes(result) == []
 
     def test_missing_key_field(self):
         result = _validate({**CIRCULATION_CARD, "plate": None}, "circulation_card", "car")
@@ -156,14 +188,14 @@ class TestRejections:
         assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
         assert result.rejected_fields == ["plate"]
         assert result.prefill == {}
-        assert result.warnings == []
+        assert _codes(result) == []
 
     def test_failed_key_field(self):
         result = _validate({**CIRCULATION_CARD, "year": "2033"}, "circulation_card", "car")
 
         assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
         assert result.rejected_fields == ["year"]
-        assert result.warnings == []
+        assert _codes(result) == []
 
 
 class TestPolicyCrossChecks:
@@ -206,7 +238,7 @@ class TestPolicyCrossChecks:
             "expiration_date": "2025-03-01",
         }
         assert result.expiry_date == "2025-03-01"
-        assert result.warnings == []
+        assert _codes(result) == []
 
     def test_not_applicable_plates_are_not_compared(self):
         result = _validate(
@@ -218,7 +250,7 @@ class TestPolicyCrossChecks:
         )
 
         assert result.fields["plates"].check is FieldCheck.UNVERIFIED
-        assert result.warnings == []
+        assert _codes(result) == []
 
     def test_insurer_not_in_catalog(self):
         result = _validate({**INSURANCE_POLICY, "insurer": "HDI SEGUROS"}, "insurance_policy", "car", insurer_catalog=CATALOG)
@@ -244,7 +276,7 @@ class TestIneAndLicence:
             "identification_number": "HEGG560427MVZRRL04",
         }
         assert result.expiry_date == "2033-12-31"
-        assert result.warnings == []
+        assert _codes(result) == []
 
     def test_different_name_is_a_conflict(self):
         result = _validate(INE, "ine", "driver", siblings=self._licence("GABRIELA FLORES RUIZ"))
@@ -263,7 +295,7 @@ class TestIneAndLicence:
 
         assert result.acceptable
         assert result.fields["date_of_birth"].reason is ValidationReason.INCONSISTENT_BIRTH_DATE
-        assert result.warnings == []
+        assert _codes(result) == []
 
     def test_birth_date_contradicting_the_curp_is_not_prefilled(self):
         result = _validate({**INE, "date_of_birth": "27/04/1957"}, "ine", "associate")
@@ -326,6 +358,7 @@ class TestContract:
         result = _validate({**CIRCULATION_CARD, "vin": "MR2BF8C30P0014362", "rfc": "CLV060210214"}, "circulation_card", "car")
 
         data = result.to_dict()
+        failed = [warning for warning in data["warnings"] if warning["code"] != "field_unverified"]
 
         assert set(data) == {
             "fields",
@@ -337,7 +370,7 @@ class TestContract:
             "rejected_fields",
         }
         assert data["fields"]["rfc"] == {"value": "CLV0602102I4", "check": "corrected", "raw_value": "CLV060210214"}
-        assert data["warnings"] == [
+        assert failed == [
             {"code": "field_failed", "field": "vin", "form_fields": ["vin"], "reason": "vin_check_digit"},
         ]
         assert data["acceptable"] is True
@@ -345,16 +378,16 @@ class TestContract:
         assert data["rejected_fields"] == []
 
     def test_to_dict_of_a_cross_check_warning(self):
-        data = _validate(INE, "ine", "driver", entity={"name": "Gloria", "surnames": "Hernandes Garcia"}).to_dict()
+        result = _validate(INE, "ine", "driver", entity={"name": "Gloria", "surnames": "Hernandes Garcia"})
 
-        assert data["warnings"] == [
+        assert _dicts(result) == [
             {"code": "cross_check_difference", "field": "full_name", "form_fields": [], "source": "entity"},
         ]
 
     def test_warning_names_the_form_fields_it_fills(self):
         result = _validate({**INE, "date_of_birth": "31/02/1956"}, "ine", "associate")
 
-        assert [warning.to_dict() for warning in result.warnings] == [
+        assert _dicts(result) == [
             {"code": "field_failed", "field": "date_of_birth", "form_fields": ["birth_date"], "reason": "format"},
         ]
 
