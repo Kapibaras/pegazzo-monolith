@@ -204,6 +204,14 @@ class TestFieldResults:
 
         assert result.fields["rfc"].to_dict() == {"value": "CLV0602102I4", "check": "corrected", "raw_value": "CLV060210214"}
 
+    def test_value_without_a_compacting_rule_is_upper_cased(self):
+        fields = {**CIRCULATION_CARD, "brand": "Toyota", "engine_number": "2nr  1234567"}
+
+        result = validate_level1(_extraction(fields, "circulation_card"), "circulation_card").fields
+
+        assert result["brand"].to_dict() == {"value": "TOYOTA", "check": "unverified", "raw_value": "Toyota"}
+        assert result["engine_number"].to_dict() == {"value": "2NR 1234567", "check": "unverified", "raw_value": "2nr  1234567"}
+
     def test_failing_field(self):
         result = validate_level1(_extraction({**INE, "curp": "HEGG560427MVZRRL05"}, "ine"), "ine")
 
