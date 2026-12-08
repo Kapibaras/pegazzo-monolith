@@ -43,15 +43,27 @@
     "dealer_name",
     "validity"
   ],
-  "validators": {
-    "vin": {
-      "regex": "[A-HJ-NPR-Z0-9]{17}",
-      "description": "17 caracteres alfanum\u00e9ricos, sin I, O ni Q"
+  "validation": {
+    "key_fields": [
+      "financier",
+      "contract_number",
+      "vin"
+    ],
+    "rules": {
+      "vin": [
+        "vin"
+      ],
+      "letter_date": [
+        "date"
+      ],
+      "amount": [
+        "amount"
+      ],
+      "model_year": [
+        "year"
+      ]
     },
-    "model_year": {
-      "regex": "(19|20)\\d{2}",
-      "description": "a\u00f1o de 4 d\u00edgitos"
-    }
+    "consistency": []
   },
   "acceptance": {
     "min_expected_filled": 1.0,

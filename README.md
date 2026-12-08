@@ -300,7 +300,7 @@ Set per type with `default_pages` in its JSON definition: `"all"` or `{"first": 
 1. Add the value to `DocumentType` (`app/enum/document.py`). The column is a `String(40)`, so no migration is needed.
 2. Create `app/documents/doc_types/<type>.json`; the registry loads it at import time and fails if the name is not a `DocumentType`:
    - `name`, `label_es`, `allowed_entity_types`, `has_expiry`, `ai_analyzable` (and `max_files` if it has several parts).
-   - For extraction: `document_label` (English description for the prompt), `expected_doc_type` (words of the printed title), `expiry_field` (field holding the expiry, or `null`), `default_pages` (optional), `fields` (name → generic description), `expected_fields` / `optional_fields`, `validators`, `acceptance` and `extra_instructions` (type-specific hints, kept generic).
+   - For extraction: `document_label` (English description for the prompt), `expected_doc_type` (words of the printed title), `expiry_field` (field holding the expiry, or `null`), `default_pages` (optional), `fields` (name → generic description), `expected_fields` / `optional_fields`, `validation` (see [Document validation, level 1](#-document-validation-level-1)), `acceptance` and `extra_instructions` (type-specific hints, kept generic).
 3. If it can be uploaded in a registration flow, add it to `_REGISTRATION_CANDIDATES` in `app/documents/registry.py`.
 4. Add it to the tests of `tests/unit/documents/` (registry, prompt, page strategy).
 
@@ -311,6 +311,80 @@ Opt-in integration test against the real API (skipped by default):
 ```bash
 RUN_GEMINI_INTEGRATION=1 GEMINI_SAMPLE_TYPE=ine GEMINI_SAMPLE_FILES="front.jpg;back.jpg" pipenv run pytest tests/integration -q --no-cov
 ```
+
+---
+
+## ✅ Document validation, level 1
+
+`app/documents/validation/` turns a raw `ExtractionResult` into a per-field check with `validate_level1(extraction, declared_type)`. It is pure code: no model call, no database, no logging. The mapping to the forms, the cross-checks and the acceptance rule are level 2 (PGZ-171); the endpoint that persists the result is PGZ-124.
+
+Every field of the type appears in the result:
+
+```json
+{
+  "fields": {
+    "rfc": {"value": "CLV0602102I4", "check": "corrected", "raw_value": "CLV060210214"},
+    "issue_date": {"value": "2024-03-15", "check": "pass", "raw_value": "15/03/2024"},
+    "validity": {"value": "CONDICIONADA", "check": "unverified", "reason": "non_date_value"},
+    "card_number": {"value": null, "check": "unverified", "reason": "not_present"}
+  },
+  "reasons": ["type_mismatch"]
+}
+```
+
+- `value` is the normalized value; `raw_value` is what the model read, only when it differs.
+- `check`: `pass`, `fail`, `corrected` (look-alike correction) or `unverified` (no rule applies, absent optional field, or a validity word).
+- A field in `unreadable_fields` is `fail` / `unreadable`. An absent key or expected field is `fail` / `missing`, even if the model did not flag it. Any other absent field is `unverified` / `not_present`.
+- `reasons` are document level: `type_mismatch` when `detected_type` differs from the declared type, and the consistency failures.
+
+### Rule catalog
+
+Declared per type in the `validation` block of `app/documents/doc_types/<type>.json`. Key fields are the ones that make the document not acceptable when they are missing or fail (PGZ-171).
+
+| Type | Key fields | Rules (field: validators) | Consistency |
+|---|---|---|---|
+| `circulation_card` | `plate`, `vin`, `brand`, `model_line`, `year` | `rfc`: `rfc`<br>`plate`: `plate`<br>`vin`: `vin`<br>`year`: `year`<br>`issue_date`: `date`<br>`validity`: `date`<br>`registration_number`: `regex:\d{10}`<br>`card_number`: `regex:\d{10,11}` | `dates_in_order` (issue_date, validity) |
+| `ine` | `curp`, `full_name`, `expiry_year` | `curp`: `curp`<br>`clave_elector`: `regex:[A-Z]{6}\d{8}[HM]\d{3}`<br>`date_of_birth`: `date`<br>`expiry_year`: `expiry_year`<br>`issue_year`: `year`<br>`gender`: `sex`<br>`postal_code`: `postal_code`<br>`id_number`: `regex:IDMEX\d{10}` | `curp_birth_date` (curp, date_of_birth)<br>`curp_sex` (curp, gender)<br>`elector_key_birth_date` (clave_elector, date_of_birth)<br>`elector_key_sex` (clave_elector, gender)<br>`dates_in_order` (issue_year, expiry_year) |
+| `invoice` | `vin`, `invoice_number` | `folio_fiscal`: `regex:[0-9A-F]{32}`<br>`issue_date`: `date`<br>`issuer_rfc`: `rfc`<br>`customer_rfc`: `rfc`<br>`model_year`: `year`<br>`vin`: `vin`<br>`subtotal`: `amount`<br>`iva`: `amount`<br>`total`: `amount` | `amounts_sum` (subtotal, iva, total) |
+| `invoice_letter` | `financier`, `contract_number`, `vin` | `vin`: `vin`<br>`letter_date`: `date`<br>`amount`: `amount`<br>`model_year`: `year` | - |
+| `insurance_policy` | `insurer`, `policy_number`, `coverage_start`, `coverage_end`, `vin` | `policy_number`: `non_empty`<br>`coverage_start`: `date`<br>`coverage_end`: `date`<br>`issue_date`: `date`<br>`rfc`: `rfc`<br>`postal_code`: `postal_code`<br>`model_year`: `year`<br>`vin`: `vin`<br>`net_premium`: `amount`<br>`policy_fee`: `amount`<br>`iva`: `amount`<br>`total_premium`: `amount` | `dates_in_order` (coverage_start, coverage_end) |
+| `tax_status_certificate` | `rfc`, `full_name` | `rfc`: `rfc`<br>`curp`: `curp`<br>`postal_code`: `postal_code`<br>`issue_date`: `date` | - |
+| `credit_contract` | none yet | `quote_date`: `date`<br>`vehicle_year`: `year`<br>`vehicle_price`: `amount`<br>`down_payment`: `amount`<br>`amount_financed`: `amount`<br>`loan_term_months`: `regex:\d{1,3}`<br>`monthly_payment`: `amount` | - |
+
+`driver_license`, `proof_of_address` and `amortization_table` have no fields yet (PGZ-166); evidence-only types are not analyzed.
+
+### Validators
+
+| Name | Rule |
+|---|---|
+| `curp` | 18 characters, RENAPO format and verifier digit; look-alike correction |
+| `rfc` | 12 or 13 characters, SAT format and check character; `XAXX010101000` / `XEXX010101000` always pass; look-alike correction |
+| `vin` | 17 characters without I, O or Q (look-alike correction when one is read); a wrong position-9 check digit is `vin_check_digit` |
+| `clabe` | 18 digits (look-alike correction when a letter is read), Banxico control digit and a bank code in `banks.py` (Banxico SPEI participants, date in the file) |
+| `plate` | 5 to 8 letters or digits with at least one digit (permissive on purpose) |
+| `date` | normalized to `YYYY-MM-DD` (`dd/mm/yyyy`, `dd-mm-yyyy`, Spanish months, two-digit years: `00`-`49` → 2000s); a validity word (`CONDICIONADA`, `PERMANENTE`, `INDEFINIDA`) is `non_date_value` |
+| `year` / `expiry_year` | four digits from 1900 to next year / to 10 years ahead |
+| `postal_code` | 5 digits |
+| `amount` | decimal without `$`, `MXN`, `M.N.` or thousands separators |
+| `non_empty` | any non-blank value |
+| `sex` | `H`, `M` or `X` (also `HOMBRE` / `MUJER`) |
+| `regex:<pattern>` | the compact value (upper case, no spaces, hyphens or dots) matches the pattern |
+
+**Look-alike correction**: when a `curp` or `rfc` fails, or when a `vin` or `clabe` has a character its format does not allow (an `I`, `O` or `Q` in a VIN, a letter in a CLABE), every single-character swap of `1/I`, `0/O`, `5/S`, `8/B`, `2/Z` is tried, only where the format allows the other class (a digit position never gets a letter). The value is `corrected` only if exactly one candidate passes; otherwise the field keeps its failure.
+
+**Consistency checks**: `curp_birth_date`, `curp_sex`, `elector_key_birth_date`, `elector_key_sex`, `amounts_sum` (`subtotal + iva = total`, tolerance `AMOUNT_TOLERANCE` = 1.00) and `dates_in_order`. They run only when all their fields `pass` or are `corrected`.
+
+### Reason codes
+
+`ValidationReason` (`app/enum/document.py`): `format`, `length`, `out_of_range`, `check_digit`, `vin_check_digit`, `unknown_bank`, `unreadable`, `missing`, `not_present`, `non_date_value`, `inconsistent_birth_date`, `inconsistent_sex`, `amounts_mismatch`, `dates_out_of_order`, `type_mismatch`.
+
+`NON_BLOCKING_REASONS` (`vin_check_digit`) are flags, never proof: level 2 excludes them from the acceptance rule even on key fields.
+
+### Adding a rule
+
+1. Use an existing validator in the type's `validation.rules` (`"field": ["date"]`), or `regex:` for a simple pattern.
+2. For a new kind of value, add a function to `rules.py` that returns an `Outcome` (normalized value, check, reason) and register it in `VALIDATORS`; a new consistency check goes in `consistency.CHECKS`.
+3. `tests/unit/documents/validation/test_doc_type_rules.py` fails if a definition names an unknown validator, check or field.
 
 ---
 

@@ -1,13 +1,20 @@
 {
   "name": "promissory_note",
-  "label_es": "Pagaré",
-  "allowed_entity_types": ["driver", "guarantor"],
+  "label_es": "Pagar\u00e9",
+  "allowed_entity_types": [
+    "driver",
+    "guarantor"
+  ],
   "has_expiry": false,
   "ai_analyzable": false,
   "fields": {},
   "expected_fields": [],
   "optional_fields": [],
-  "validators": {},
+  "validation": {
+    "key_fields": [],
+    "rules": {},
+    "consistency": []
+  },
   "acceptance": {
     "min_expected_filled": 1.0,
     "min_accuracy": 0.9,
