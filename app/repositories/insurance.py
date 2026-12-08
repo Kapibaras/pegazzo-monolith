@@ -21,7 +21,7 @@ class InsuranceRepository(DBRepository):
         """List all insurance providers, optionally filtered by name."""
         query = self.db.query(Insurance)
         if search:
-            query = query.filter(Insurance.name.ilike(f"%{escape_like(search)}%"))
+            query = query.filter(Insurance.name.ilike(f"%{escape_like(search)}%", escape="\\"))
         return query.all()
 
     def is_referenced_by_car(self, insurance_id: int) -> bool:

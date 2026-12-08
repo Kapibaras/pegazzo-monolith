@@ -20,7 +20,9 @@ class AssociateRepository(DBRepository):
         query = self.db.query(Associate).options(selectinload(Associate.cars))
         if search:
             pattern = f"%{escape_like(search)}%"
-            query = query.filter(Associate.name.ilike(pattern) | Associate.surnames.ilike(pattern))
+            query = query.filter(
+                Associate.name.ilike(pattern, escape="\\") | Associate.surnames.ilike(pattern, escape="\\"),
+            )
         return query.all()
 
     def has_linked_cars(self, associate_id: int) -> bool:

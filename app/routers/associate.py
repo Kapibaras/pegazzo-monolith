@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Body, Depends, Path, status
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Depends, Path, Query, status
 
 from app.auth import AuthUser, RequiresAuth
 from app.dependencies import ServiceFactory, reject_unknown_query_params
@@ -37,7 +39,7 @@ def create_associate(
     dependencies=[reject_unknown_query_params(AssociateListQuerySchema)],
 )
 def list_associates(
-    params: AssociateListQuerySchema = Depends(AssociateListQuerySchema),
+    params: Annotated[AssociateListQuerySchema, Query()],
     service: AssociateService = Depends(ServiceFactory.associate_service),
     _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN, Role.EMPLOYEE])),
 ) -> list[AssociateResponseSchema]:

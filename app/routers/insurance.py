@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Body, Depends, Path, status
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Depends, Path, Query, status
 
 from app.auth import AuthUser, RequiresAuth
 from app.dependencies import ServiceFactory, reject_unknown_query_params
@@ -36,7 +38,7 @@ def create_insurance(
     dependencies=[reject_unknown_query_params(InsuranceListQuerySchema)],
 )
 def list_insurances(
-    params: InsuranceListQuerySchema = Depends(InsuranceListQuerySchema),
+    params: Annotated[InsuranceListQuerySchema, Query()],
     service: InsuranceService = Depends(ServiceFactory.insurance_service),
     _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN, Role.EMPLOYEE])),
 ) -> list[InsuranceResponseSchema]:

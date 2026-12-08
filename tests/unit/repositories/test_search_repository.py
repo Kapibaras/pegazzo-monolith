@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy.dialects import postgresql
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Query, Session
 
 from app.enum.balance import SortOrder
@@ -142,12 +142,16 @@ class TestCatalogSearchQuery:
         db, _, queries = search_db
         AssociateRepository(db).list_all(search="a_%")
         params = set(queries[-1].statement.compile(dialect=postgresql.dialect()).params.values())
+        sql = str(queries[-1].statement.compile(dialect=sqlite.dialect()))
 
         assert params == {"%a\\_\\%%"}
+        assert sql.count("ESCAPE '\\'") == 2
 
     def test_insurance_search_escapes_wildcards(self, search_db):
         db, _, queries = search_db
         InsuranceRepository(db).list_all(search="a_%")
         params = set(queries[-1].statement.compile(dialect=postgresql.dialect()).params.values())
+        sql = str(queries[-1].statement.compile(dialect=sqlite.dialect()))
 
         assert params == {"%a\\_\\%%"}
+        assert "ESCAPE '\\'" in sql
