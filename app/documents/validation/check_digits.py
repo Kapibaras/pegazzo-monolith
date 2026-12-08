@@ -5,8 +5,8 @@ from app.documents.validation.banks import BANK_CODES
 
 GENERIC_RFCS = frozenset({"XAXX010101000", "XEXX010101000"})
 
-CURP_PATTERN = re.compile(r"[A-Z]{4}\d{6}[HMX][A-Z]{2}[A-Z]{3}[A-Z0-9]\d")
-RFC_PATTERN = re.compile(r"[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}")
+CURP_PATTERN = re.compile(r"[A-Z]{4}\d{6}[HMX][A-Z]{2}[A-Z]{3}[A-Z0-9]\d", re.ASCII)
+RFC_PATTERN = re.compile(r"[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}", re.ASCII)
 
 CURP_CLASSES = "LLLLDDDDDDLLLLLLAD"
 RFC_CLASSES = {12: "LLLDDDDDDAAA", 13: "LLLLDDDDDDAAA"}

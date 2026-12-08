@@ -47,7 +47,7 @@ def _failed(value: str, reason: ValidationReason) -> Outcome:
 
 
 def _digits(value: str, length: int) -> Outcome:
-    if not value.isdecimal():
+    if not (value.isascii() and value.isdecimal()):
         return _failed(value, ValidationReason.FORMAT)
     if len(value) != length:
         return _failed(value, ValidationReason.LENGTH)
@@ -166,7 +166,7 @@ def sex(raw: str) -> Outcome:
 
 def regex(pattern: str) -> Callable[[str], Outcome]:
     """Build a validator that matches the compact value against *pattern*."""
-    compiled = re.compile(pattern)
+    compiled = re.compile(pattern, re.ASCII)
 
     def validate(raw: str) -> Outcome:
         value = compact(raw)

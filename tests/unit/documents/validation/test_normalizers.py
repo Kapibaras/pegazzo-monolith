@@ -77,6 +77,9 @@ class TestTextNormalizers:
     def test_upper_collapses_spaces(self):
         assert upper("  rojo   cristal ") == "ROJO CRISTAL"
 
+    def test_upper_folds_full_width_and_superscript_digits(self):
+        assert upper("\uff12\uff10\u00b24") == "2024"
+
     @pytest.mark.parametrize(
         ("value", "expected"),
         [("abc-123 4", "ABC1234"), ("MR2.BF8C30P0014382.", "MR2BF8C30P0014382"), ("peña", "PEÑA")],
