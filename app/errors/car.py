@@ -146,3 +146,14 @@ class CarFinancingDataRequiredException(PegazzoException):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Required when isFinancedLiquidated is false: {', '.join(missing)}",
         )
+
+
+class CarStatusNotAssignableException(PegazzoException):
+    """Exception raised when the status endpoint receives ARCHIVED, which only the archive endpoint sets."""
+
+    def __init__(self):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Status ARCHIVED cannot be set through this endpoint; use the archive endpoint",
+            code="car_status_not_assignable",
+        )

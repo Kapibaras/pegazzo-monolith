@@ -45,18 +45,15 @@ class Car(Base):
     odometer = Column(Integer, nullable=False)
     doors_number = Column(Integer, nullable=False)
     passengers_number = Column(Integer, nullable=False)
-    unit_value = Column(Numeric(12, 2), nullable=False)
     unit_billing_value = Column(Numeric(12, 2), nullable=False)
     bill_number = Column(String(30), nullable=False)
-    public_vehicle_registry = Column(String(30), nullable=False)
-    alta_public_vehicle_registry = Column(DateTime(timezone=True), default=func.now(), nullable=False)
-    tire_specification = Column(String(20), nullable=False)
     features = Column(JSON, nullable=False)
     details = Column(JSON, nullable=False)
     legal_owner_name = Column(String(50), nullable=False)
     legal_owner_surnames = Column(String(100), nullable=False)
     associate = relationship("Associate", secondary=associate_car, back_populates="cars")
     documents = relationship("Document", secondary=car_document_table)
+    tires = relationship("CarTire", order_by="CarTire.position", cascade="all, delete-orphan", passive_deletes=True)
     battery_model = Column(String(20), nullable=False)
     battery_serial_number = Column(String(30), nullable=False)
     battery_date = Column(DateTime(timezone=True), default=func.now(), nullable=False)
@@ -70,12 +67,20 @@ class Car(Base):
     financing_purchase_date = Column(Date, nullable=True)
     financing_term_months = Column(Integer, nullable=True)
     financing_remaining_amount = Column(Numeric(12, 2), nullable=True)
+    financing_contract_number = Column(String(50), nullable=True)
+    agency_color = Column(String(30), nullable=True)
     agency_image = Column(String(512), nullable=True)
     photos = Column(ARRAY(String(512)), nullable=True)
     archived_at = Column(DateTime(timezone=True), nullable=True)
     deleted_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now(), nullable=False)
+
+    @property
+    def notes(self) -> str | None:
+        """Vehicle notes stored in `details.notes`."""
+        notes = self.details.get("notes") if isinstance(self.details, dict) else None
+        return notes if isinstance(notes, str) else None
 
 
 class Insurance(Base):
