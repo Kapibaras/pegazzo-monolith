@@ -88,7 +88,7 @@ class TestVinRule:
         ("value", "normalized", "reason"),
         [
             ("MR2BF8C30P001438", "MR2BF8C30P001438", ValidationReason.LENGTH),
-            ("MR2BF8C3OP0014382", "MR2BF8C3OP0014382", ValidationReason.FORMAT),
+            ("MR2BF8C3OP0014362", "MR2BF8C3OP0014362", ValidationReason.FORMAT),
             ("MR2BF8C30P0014362", "MR2BF8C30P0014362", ValidationReason.VIN_CHECK_DIGIT),
         ],
     )
@@ -97,6 +97,10 @@ class TestVinRule:
 
     def test_compact_form_is_validated(self):
         _assert(vin("mr2 bf8c30p0014382."), PASS, "MR2BF8C30P0014382")
+
+    @pytest.mark.parametrize("value", ["MR2BF8C3OP0014382", "MR2BF8C30P00I4382"])
+    def test_look_alike_is_corrected_when_the_format_fails(self, value):
+        _assert(vin(value), CORRECTED, "MR2BF8C30P0014382")
 
 
 class TestClabeRule:
