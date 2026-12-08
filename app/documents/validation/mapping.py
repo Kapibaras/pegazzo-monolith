@@ -79,7 +79,10 @@ def build_prefill(
         first = results[0]
         if first is None or not is_prefillable(first):
             continue
-        if any(result is not None and result.value is not None and not is_prefillable(result) for result in results):
+        if any(
+            result is not None and result.check is not FieldCheck.UNVERIFIED and not is_prefillable(result)
+            for result in results
+        ):
             continue
         value = " ".join(result.value for result in results if result is not None and is_prefillable(result))
         if transform == TRANSFORM_TITLE_WORDS:
