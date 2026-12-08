@@ -66,9 +66,12 @@
     "key_fields": [
       "plate",
       "vin",
+      "engine_number",
       "brand",
       "model_line",
-      "year"
+      "year",
+      "owner_given_name",
+      "owner_surnames"
     ],
     "rules": {
       "rfc": [

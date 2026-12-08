@@ -8,6 +8,8 @@ from app.enum.document import ExpirySource, FieldCheck, ValidationReason
 CIRCULATION_CARD = {
     "document_type": "TARJETA DE CIRCULACION",
     "owner_name": "GABRIELA FLORES RUIZ",
+    "owner_given_name": "GABRIELA",
+    "owner_surnames": "FLORES RUIZ",
     "rfc": "GODE561231GR8",
     "plate": "SMU-123-A",
     "vin": "MR2BF8C30P0014382",

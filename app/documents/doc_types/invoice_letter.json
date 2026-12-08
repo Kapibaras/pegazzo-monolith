@@ -45,7 +45,6 @@
   ],
   "validation": {
     "key_fields": [
-      "financier",
       "contract_number",
       "vin"
     ],
@@ -64,7 +63,16 @@
       ]
     },
     "consistency": [],
-    "cross_checks": []
+    "cross_checks": [
+      {
+        "field": "vin",
+        "compare": "code",
+        "siblings": {
+          "circulation_card": "vin"
+        },
+        "entity": "vin"
+      }
+    ]
   },
   "form_mapping": {
     "car": {
