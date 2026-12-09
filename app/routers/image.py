@@ -16,8 +16,37 @@ from app.services.image import ImageService
 
 router = APIRouter(prefix="/management/images", tags=["Images"])
 
+_SIZE_ERRORS = {
+    400: {
+        "description": (
+            "Validation error with a stable `code`: `unsupported_content_type`, `empty_file` or `file_too_large` "
+            "(the limit is returned in `max_bytes`)."
+        ),
+        "content": {
+            "application/json": {
+                "example": {"detail": "The file exceeds ...", "code": "file_too_large", "max_bytes": 10485760},
+            },
+        },
+    },
+}
 
-@router.post("/upload-url", response_model=ImageUploadUrlResponseSchema, status_code=status.HTTP_200_OK)
+_STORED_FILE_ERRORS = {
+    400: {
+        "description": (
+            "The stored file was rejected with a stable `code`: `invalid_upload_reference` (not issued for this entity), "
+            "`uploaded_file_missing`, `empty_file`, `file_too_large` or `uploaded_file_mismatch`; "
+            "an invalid stored file is deleted."
+        ),
+    },
+}
+
+
+@router.post(
+    "/upload-url",
+    response_model=ImageUploadUrlResponseSchema,
+    status_code=status.HTTP_200_OK,
+    responses=_SIZE_ERRORS,
+)
 def request_upload_url(
     body: ImageUploadUrlRequestSchema = Body(...),
     service: ImageService = Depends(ServiceFactory.image_service),
@@ -25,13 +54,13 @@ def request_upload_url(
 ) -> ImageUploadUrlResponseSchema:
     """Generate a presigned PUT URL for uploading an image to the public bucket.
 
-    Allowed content types: image/jpeg, image/png, image/webp.
+    Allowed content types: image/jpeg, image/png, image/webp; up to UPLOAD_MAX_IMAGE_BYTES.
     Returns the presigned PUT URL and the deterministic public URL immediately.
     """
     return service.request_upload_url(body)
 
 
-@router.patch("/cars/{car_id}/agency-image", response_model=ActionSuccess)
+@router.patch("/cars/{car_id}/agency-image", response_model=ActionSuccess, responses=_STORED_FILE_ERRORS)
 def set_car_agency_image(
     car_id: str = Path(..., description="ID of the car"),
     body: CarAgencyImageSchema = Body(...),
@@ -43,7 +72,12 @@ def set_car_agency_image(
     return {"message": f"Agency image for car '{car_id}' was successfully updated."}
 
 
-@router.post("/cars/{car_id}/photos", response_model=ActionSuccess, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/cars/{car_id}/photos",
+    response_model=ActionSuccess,
+    status_code=status.HTTP_201_CREATED,
+    responses=_STORED_FILE_ERRORS,
+)
 def add_car_photo(
     car_id: str = Path(..., description="ID of the car"),
     body: CarAddPhotoSchema = Body(...),
@@ -67,7 +101,7 @@ def remove_car_photo(
     return {"message": f"Photo removed from car '{car_id}' successfully."}
 
 
-@router.patch("/drivers/{driver_id}/photo", response_model=ActionSuccess)
+@router.patch("/drivers/{driver_id}/photo", response_model=ActionSuccess, responses=_STORED_FILE_ERRORS)
 def set_driver_photo(
     driver_id: str = Path(..., description="ID of the driver"),
     body: DriverPhotoSchema = Body(...),

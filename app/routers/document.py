@@ -15,8 +15,38 @@ from app.services.document import DocumentService
 
 router = APIRouter(prefix="/management/documents", tags=["Documents"])
 
+_SIZE_ERRORS = {
+    400: {
+        "description": (
+            "Validation error with a stable `code`: `unsupported_content_type`, `empty_file` or `file_too_large` "
+            "(the limit is returned in `max_bytes`)."
+        ),
+        "content": {
+            "application/json": {
+                "example": {"detail": "The file exceeds ...", "code": "file_too_large", "max_bytes": 15728640},
+            },
+        },
+    },
+}
 
-@router.post("/upload-url", response_model=UploadUrlResponseSchema, status_code=status.HTTP_200_OK)
+_STORED_FILE_ERRORS = {
+    400: {
+        "description": (
+            "The stored file was rejected with a stable `code`: `invalid_upload_reference` (not issued for this entity), "
+            "`uploaded_file_missing`, `empty_file`, `file_too_large` or `uploaded_file_mismatch`; "
+            "an invalid stored file is deleted."
+        ),
+    },
+    409: {"description": "`document_key_in_use`: the file is already linked to another document."},
+}
+
+
+@router.post(
+    "/upload-url",
+    response_model=UploadUrlResponseSchema,
+    status_code=status.HTTP_200_OK,
+    responses=_SIZE_ERRORS,
+)
 def request_upload_url(
     body: UploadUrlRequestSchema = Body(...),
     service: DocumentService = Depends(ServiceFactory.document_service),
@@ -24,13 +54,13 @@ def request_upload_url(
 ) -> UploadUrlResponseSchema:
     """Generate a presigned PUT URL for uploading a document to private storage.
 
-    Allowed content types: application/pdf, image/jpeg, image/png, image/webp.
-    The client must PUT the file binary directly to the returned URL before confirming.
+    Allowed content types: application/pdf, image/jpeg, image/png, image/webp; up to UPLOAD_MAX_DOCUMENT_BYTES.
+    The client must PUT the file binary directly to the returned URL, with the declared size, before confirming.
     """
     return service.request_upload_url(body)
 
 
-@router.post("", response_model=DocumentResponseSchema, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=DocumentResponseSchema, status_code=status.HTTP_201_CREATED, responses=_STORED_FILE_ERRORS)
 def create_document(
     body: DocumentConfirmSchema = Body(...),
     service: DocumentService = Depends(ServiceFactory.document_service),

@@ -17,9 +17,13 @@ router = APIRouter(prefix="/management/documents/analysis", tags=["Document anal
         400: {
             "description": (
                 "Validation error with a stable `code`: `document_type_not_allowed`, `too_many_files`, "
-                "`unsupported_content_type`, `empty_file` or `file_too_large` (the detail includes the limit)."
+                "`unsupported_content_type`, `empty_file` or `file_too_large` (the limit is returned in `max_bytes`)."
             ),
-            "content": {"application/json": {"example": {"detail": "File 0 exceeds ...", "code": "file_too_large"}}},
+            "content": {
+                "application/json": {
+                    "example": {"detail": "File 0 exceeds ...", "code": "file_too_large", "max_bytes": 15728640},
+                },
+            },
         },
         403: {"description": "Only owners and administrators can request uploads."},
     },

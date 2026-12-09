@@ -3,14 +3,21 @@ from unittest.mock import patch
 
 import pytest
 
+from app.config import UPLOADS
+from app.storage.r2 import StoredObject
+
 PRESIGNED_PUT_URL = "https://r2.example.com/image-presigned-put"
 PUBLIC_URL = "https://pub.example.com/car_photo/CAR001/some-uuid.jpg"
+FILE_UUID = "0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b"
+AGENCY_URL = f"https://pub.example.com/car_agency_image/CAR001/{FILE_UUID}.jpg"
+PHOTO_URL = f"https://pub.example.com/car_photo/CAR001/{FILE_UUID}.jpg"
+DRIVER_PHOTO_URL = f"https://pub.example.com/driver_photo/DRV001/{FILE_UUID}.jpg"
 
 CAR_ID = "CAR001"
 DRIVER_ID = "DRV001"
 
 
-@pytest.mark.usefixtures("authorized_client", "client")
+@pytest.mark.usefixtures("authorized_client", "client", "stored_uploads")
 class TestImageRouter:
     """Tests for the image management endpoints."""
 
@@ -27,6 +34,7 @@ class TestImageRouter:
                 "/pegazzo/management/images/upload-url",
                 json={
                     "filename": "photo.jpg",
+                    "size": 1024,
                     "content_type": "image/jpeg",
                     "entity_type": "car_photo",
                     "entity_id": CAR_ID,
@@ -49,6 +57,7 @@ class TestImageRouter:
                 "/pegazzo/management/images/upload-url",
                 json={
                     "filename": "agency.png",
+                    "size": 1024,
                     "content_type": "image/png",
                     "entity_type": "car_agency_image",
                     "entity_id": CAR_ID,
@@ -68,6 +77,7 @@ class TestImageRouter:
                 "/pegazzo/management/images/upload-url",
                 json={
                     "filename": "driver.webp",
+                    "size": 1024,
                     "content_type": "image/webp",
                     "entity_type": "driver_photo",
                     "entity_id": DRIVER_ID,
@@ -83,6 +93,7 @@ class TestImageRouter:
             "/pegazzo/management/images/upload-url",
             json={
                 "filename": "file.gif",
+                "size": 1024,
                 "content_type": "image/gif",
                 "entity_type": "car_photo",
                 "entity_id": CAR_ID,
@@ -96,6 +107,7 @@ class TestImageRouter:
             "/pegazzo/management/images/upload-url",
             json={
                 "filename": "photo.jpg",
+                "size": 1024,
                 "content_type": "image/jpeg",
                 "entity_type": "car_photo",
                 "entity_id": "NONEXISTENT",
@@ -109,6 +121,7 @@ class TestImageRouter:
             "/pegazzo/management/images/upload-url",
             json={
                 "filename": "photo.jpg",
+                "size": 1024,
                 "content_type": "image/jpeg",
                 "entity_type": "driver_photo",
                 "entity_id": "NONEXISTENT",
@@ -123,6 +136,7 @@ class TestImageRouter:
             "/pegazzo/management/images/upload-url",
             json={
                 "filename": "photo.jpg",
+                "size": 1024,
                 "content_type": "image/jpeg",
                 "entity_type": "driver_photo",
                 "entity_id": DRIVER_ID,
@@ -137,11 +151,11 @@ class TestImageRouter:
     def test_set_car_agency_image(self, authorized_client):
         response = authorized_client.patch(
             f"/pegazzo/management/images/cars/{CAR_ID}/agency-image",
-            json={"url": "car_agency_image/CAR001/uuid.jpg"},
+            json={"url": AGENCY_URL},
         )
         assert response.status_code == 200
         assert "agency image" in response.json()["message"].lower()
-        assert authorized_client.image_repo.get_car_by_id(CAR_ID).agency_image == "car_agency_image/CAR001/uuid.jpg"
+        assert authorized_client.image_repo.get_car_by_id(CAR_ID).agency_image == AGENCY_URL
 
     def test_set_car_agency_image_car_not_found(self, authorized_client):
         response = authorized_client.patch(
@@ -157,11 +171,11 @@ class TestImageRouter:
     def test_add_car_photo(self, authorized_client):
         response = authorized_client.post(
             f"/pegazzo/management/images/cars/{CAR_ID}/photos",
-            json={"url": "car_photo/CAR001/uuid1.jpg"},
+            json={"url": PHOTO_URL},
         )
         assert response.status_code == 201
         assert "photo added" in response.json()["message"].lower()
-        assert "car_photo/CAR001/uuid1.jpg" in authorized_client.image_repo.get_car_by_id(CAR_ID).photos
+        assert PHOTO_URL in authorized_client.image_repo.get_car_by_id(CAR_ID).photos
 
     def test_add_car_photo_max_exceeded(self, authorized_client):
         car = authorized_client.image_repo.get_car_by_id(CAR_ID)
@@ -253,11 +267,11 @@ class TestImageRouter:
     def test_set_driver_photo(self, authorized_client):
         response = authorized_client.patch(
             f"/pegazzo/management/images/drivers/{DRIVER_ID}/photo",
-            json={"url": "driver_photo/DRV001/uuid.jpg"},
+            json={"url": DRIVER_PHOTO_URL},
         )
         assert response.status_code == 200
         assert "photo" in response.json()["message"].lower()
-        assert authorized_client.image_repo.get_driver_by_id(DRIVER_ID).photo == "driver_photo/DRV001/uuid.jpg"
+        assert authorized_client.image_repo.get_driver_by_id(DRIVER_ID).photo == DRIVER_PHOTO_URL
 
     def test_set_driver_photo_driver_not_found(self, authorized_client):
         response = authorized_client.patch(
@@ -270,7 +284,7 @@ class TestImageRouter:
         authorized_client.image_repo.drivers[0].deleted_at = datetime.now(UTC)
         response = authorized_client.patch(
             f"/pegazzo/management/images/drivers/{DRIVER_ID}/photo",
-            json={"url": "driver_photo/DRV001/uuid.jpg"},
+            json={"url": DRIVER_PHOTO_URL},
         )
         assert response.status_code == 404
 
@@ -299,3 +313,101 @@ class TestImageRouter:
             func = getattr(client, method)
             response = func(endpoint, json=body)
         assert response.status_code == 401
+
+
+def _image_upload_body(**overrides):
+    return {
+        "filename": "photo.jpg",
+        "content_type": "image/jpeg",
+        "size": 1024,
+        "entity_type": "car_photo",
+        "entity_id": CAR_ID,
+    } | overrides
+
+
+@pytest.mark.usefixtures("authorized_client")
+class TestImageUploadLimits:
+    """Size limits before signing and checks of the stored image when it is attached."""
+
+    def test_signs_the_declared_size(self, authorized_client):
+        with (
+            patch("app.services.image.r2.generate_image_upload_url", return_value=PRESIGNED_PUT_URL) as signer,
+            patch("app.services.image.r2.get_image_public_url", return_value=PUBLIC_URL),
+        ):
+            response = authorized_client.post("/pegazzo/management/images/upload-url", json=_image_upload_body(size=2048))
+
+        assert response.status_code == 200
+        assert signer.call_args.kwargs["content_length"] == 2048
+
+    def test_size_is_required(self, authorized_client):
+        body = _image_upload_body()
+        del body["size"]
+
+        response = authorized_client.post("/pegazzo/management/images/upload-url", json=body)
+
+        assert response.status_code == 422
+
+    def test_empty_image(self, authorized_client):
+        response = authorized_client.post("/pegazzo/management/images/upload-url", json=_image_upload_body(size=0))
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "empty_file"
+
+    def test_image_over_the_image_limit(self, authorized_client):
+        response = authorized_client.post(
+            "/pegazzo/management/images/upload-url",
+            json=_image_upload_body(size=UPLOADS.MAX_IMAGE_BYTES + 1),
+        )
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "file_too_large"
+        assert response.json()["max_bytes"] == UPLOADS.MAX_IMAGE_BYTES
+
+    @pytest.mark.usefixtures("stored_uploads")
+    @pytest.mark.parametrize(
+        ("method", "path", "url"),
+        [
+            ("patch", f"cars/{CAR_ID}/agency-image", "https://evil.example.com/a.jpg"),
+            ("patch", f"cars/{CAR_ID}/agency-image", PHOTO_URL),
+            ("post", f"cars/{CAR_ID}/photos", AGENCY_URL),
+            ("patch", f"drivers/{DRIVER_ID}/photo", PHOTO_URL),
+        ],
+    )
+    def test_attach_rejects_urls_not_issued_for_the_entity(self, authorized_client, method, path, url):
+        response = getattr(authorized_client, method)(f"/pegazzo/management/images/{path}", json={"url": url})
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "invalid_upload_reference"
+
+    def test_attach_rejects_a_missing_image(self, authorized_client, stored_uploads):
+        stored_uploads.head_image.return_value = None
+
+        response = authorized_client.post(f"/pegazzo/management/images/cars/{CAR_ID}/photos", json={"url": PHOTO_URL})
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "uploaded_file_missing"
+        assert authorized_client.image_repo.get_car_by_id(CAR_ID).photos == []
+
+    def test_attach_deletes_an_oversized_image(self, authorized_client, stored_uploads):
+        stored_uploads.head_image.return_value = StoredObject(size=UPLOADS.MAX_IMAGE_BYTES + 1, content_type="image/jpeg")
+
+        response = authorized_client.patch(
+            f"/pegazzo/management/images/drivers/{DRIVER_ID}/photo",
+            json={"url": DRIVER_PHOTO_URL},
+        )
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "file_too_large"
+        stored_uploads.delete_image.assert_called_once_with(f"driver_photo/{DRIVER_ID}/{FILE_UUID}.jpg")
+        assert authorized_client.image_repo.get_driver_by_id(DRIVER_ID).photo is None
+
+    def test_reattaching_the_current_image_skips_the_check(self, authorized_client, stored_uploads):
+        authorized_client.image_repo.get_car_by_id(CAR_ID).agency_image = "https://legacy.example/a.jpg"
+
+        response = authorized_client.patch(
+            f"/pegazzo/management/images/cars/{CAR_ID}/agency-image",
+            json={"url": "https://legacy.example/a.jpg"},
+        )
+
+        assert response.status_code == 200
+        stored_uploads.head_image.assert_not_called()

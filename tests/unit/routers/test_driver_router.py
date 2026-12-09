@@ -6,6 +6,7 @@ import pytest
 
 from app.models.contract import Contract
 from app.models.document import Document
+from tests.unit.conftest import IMAGES_PUBLIC_URL
 
 _ADDRESS_FIELDS = {
     "street": "Calle Nueva",
@@ -835,11 +836,19 @@ class TestUpdateDriver:
         response = authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json={"garageAddress": ["Nueva Garage #1"]})
         assert response.status_code == 422
 
+    @pytest.mark.usefixtures("stored_uploads")
     def test_update_driver_photo(self, authorized_client):
+        photo = f"{IMAGES_PUBLIC_URL}/driver_photo/DRV-001/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.jpg"
+        response = authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json={"photo": photo})
+        assert response.status_code == 200
+        assert response.json()["photo"] == photo
+
+    @pytest.mark.usefixtures("stored_uploads")
+    def test_update_driver_photo_rejects_a_foreign_url(self, authorized_client):
         body = {"photo": "https://images.example.com/new-photo.jpg"}
         response = authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json=body)
-        assert response.status_code == 200
-        assert response.json()["photo"] == "https://images.example.com/new-photo.jpg"
+        assert response.status_code == 400
+        assert response.json()["code"] == "invalid_upload_reference"
 
     def test_update_driver_license_to_permanent(self, authorized_client):
         response = authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json={"licenseValidity": None})

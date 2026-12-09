@@ -9,9 +9,13 @@ from app.storage.r2 import (
     copy_document,
     delete_document,
     delete_documents_best_effort,
+    delete_image,
     download_document,
     generate_document_upload_url,
+    generate_image_upload_url,
     head_document,
+    head_image,
+    image_key_from_url,
     is_precondition_failed,
 )
 
@@ -119,3 +123,52 @@ class TestDocumentObjects:
 
         assert delete_documents_best_effort(["a", "b"]) == 1
         assert r2_client.delete_object.call_count == 2
+
+
+class TestImageUploads:
+    """Image helpers: signed length, metadata, deletion and URL parsing."""
+
+    def test_image_content_length_is_signed(self, r2_client):
+        generate_image_upload_url("car_photo/X/a.jpg", "image/jpeg", content_length=2048)
+
+        params = r2_client.generate_presigned_url.call_args[1]["Params"]
+        assert params["ContentLength"] == 2048
+        assert params["Key"] == "car_photo/X/a.jpg"
+
+    def test_image_content_length_omitted_by_default(self, r2_client):
+        generate_image_upload_url("car_photo/X/a.jpg", "image/jpeg")
+
+        assert "ContentLength" not in r2_client.generate_presigned_url.call_args[1]["Params"]
+
+    def test_head_image_reads_the_images_bucket_without_prefix(self, r2_client):
+        r2_client.head_object.return_value = {"ContentLength": 7, "ContentType": "image/png", "ETag": '"e"'}
+
+        with patch("app.storage.r2.R2.IMAGES_BUCKET", "images"):
+            assert head_image("car_photo/X/a.png") == StoredObject(size=7, content_type="image/png", etag='"e"')
+
+        r2_client.head_object.assert_called_once_with(Bucket="images", Key="car_photo/X/a.png")
+
+    def test_head_image_returns_none_when_missing(self, r2_client):
+        r2_client.head_object.side_effect = _client_error("404")
+
+        assert head_image("car_photo/X/a.png") is None
+
+    def test_delete_image(self, r2_client):
+        with patch("app.storage.r2.R2.IMAGES_BUCKET", "images"):
+            delete_image("car_photo/X/a.png")
+
+        r2_client.delete_object.assert_called_once_with(Bucket="images", Key="car_photo/X/a.png")
+
+    @pytest.mark.parametrize(
+        ("public_url", "url", "expected"),
+        [
+            ("https://pub.example.com", "https://pub.example.com/car_photo/X/a.png", "car_photo/X/a.png"),
+            ("https://pub.example.com/", "https://pub.example.com/car_photo/X/a.png", "car_photo/X/a.png"),
+            ("https://pub.example.com", "https://evil.example.com/car_photo/X/a.png", None),
+            ("https://pub.example.com", "https://pub.example.com.evil.io/a.png", None),
+            ("", "/car_photo/X/a.png", None),
+        ],
+    )
+    def test_image_key_from_url(self, public_url, url, expected):
+        with patch("app.storage.r2.R2.PUBLIC_URL", public_url):
+            assert image_key_from_url(url) == expected

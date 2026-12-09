@@ -37,6 +37,7 @@ class UploadUrlRequestSchema(BaseModel):
 
     filename: str = Field(..., min_length=1, max_length=255)
     content_type: str = Field(..., description="MIME type of the file to upload")
+    size: int = Field(..., description="Exact size in bytes; it is signed in the upload URL")
     entity_type: DocumentEntityType
     entity_id: str = Field(..., min_length=1)
 

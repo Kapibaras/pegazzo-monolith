@@ -31,6 +31,7 @@ from app.schemas.car import (
     PaginationSchema,
 )
 from app.schemas.user import ActionSuccess
+from app.services.uploads import verify_new_images
 from app.storage import r2
 from app.utils.dates import compute_expiry_status
 from app.utils.logging_config import logger
@@ -263,6 +264,10 @@ class CarService:
 
         # exclude_unset keeps explicit nulls, which clear the nullable fields (the schema rejects the rest).
         changes = data.model_dump(exclude_unset=True, exclude={"associate_id"})
+
+        current_images = [car.agency_image, *(car.photos or [])]
+        verify_new_images([changes.get("agency_image")], current_images, ImageEntityType.CAR_AGENCY_IMAGE, car.id)
+        verify_new_images(changes.get("photos") or [], current_images, ImageEntityType.CAR_PHOTO, car.id)
 
         # Validate the financing fields against the resulting state, not only the ones sent.
         resulting = {f: changes.get(f, getattr(car, f)) for f in _FINANCING_FIELDS}

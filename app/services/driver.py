@@ -30,6 +30,7 @@ from app.schemas.driver import (
     GuarantorDetailSchema,
 )
 from app.schemas.user import ActionSuccess
+from app.services.uploads import verify_new_images
 from app.storage import r2
 from app.utils.dates import compute_expiry_status
 from app.utils.driver_folio import build_driver_folio
@@ -201,6 +202,8 @@ class DriverService:
             and self.repository.get_by_license_number(data.license_number)
         ):
             raise LicenseNumberAlreadyExistsException(data.license_number)
+
+        verify_new_images([data.photo], [driver.photo], ImageEntityType.DRIVER_PHOTO, driver.id)
 
         changes = data.model_dump(exclude_unset=True)
         address_changed = False
