@@ -132,10 +132,11 @@ else:
 
 @app.exception_handler(PegazzoException)
 async def pegazzo_exception_handler(_request, exc: PegazzoException):
-    """Return { "detail": "..." }, plus a stable "code" when the exception defines one."""
+    """Return { "detail": "..." }, plus a stable "code" and the extra values when the exception defines them."""
     content = {"detail": exc.detail}
     if exc.code:
         content["code"] = exc.code
+    content.update(exc.extra)
     return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
 
 

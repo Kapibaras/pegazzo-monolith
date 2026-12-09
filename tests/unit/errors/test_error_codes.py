@@ -28,3 +28,12 @@ def test_error_headers_are_preserved():
     _, _, headers = _render(PegazzoException(status_code=401, detail="Auth", headers={"WWW-Authenticate": "Basic"}))
 
     assert headers["www-authenticate"] == "Basic"
+
+
+def test_error_extra_values_are_added_to_the_body():
+    status_code, body, _ = _render(
+        PegazzoException(status_code=400, detail="Too big", code="file_too_large", extra={"max_bytes": 1024}),
+    )
+
+    assert status_code == 400
+    assert body == {"detail": "Too big", "code": "file_too_large", "max_bytes": 1024}
