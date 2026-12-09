@@ -8,6 +8,7 @@
   ],
   "has_expiry": false,
   "ai_analyzable": true,
+  "max_pages": 5,
   "fields": {},
   "expected_fields": [],
   "optional_fields": [],

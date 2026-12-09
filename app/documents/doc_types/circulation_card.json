@@ -6,6 +6,7 @@
   ],
   "has_expiry": true,
   "ai_analyzable": true,
+  "max_pages": 5,
   "document_label": "Mexican vehicle circulation card (tarjeta de circulaci\u00f3n)",
   "expected_doc_type": "tarjeta de circulacion",
   "expiry_field": "validity",
