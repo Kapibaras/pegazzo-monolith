@@ -22,6 +22,10 @@ class DocumentRepository(DBRepository):
         """Return a document by its primary key."""
         return self.db.query(Document).filter_by(id=document_id).first()
 
+    def exists_by_url(self, url: str) -> bool:
+        """Return True if a document already points to the stored file *url*."""
+        return self.db.query(Document.id).filter(Document.url == url).first() is not None
+
     def car_exists(self, car_id: str) -> bool:
         """Return True if a non-deleted car with the given ID exists."""
         return self.db.query(Car).filter(Car.id == car_id, Car.deleted_at.is_(None)).first() is not None

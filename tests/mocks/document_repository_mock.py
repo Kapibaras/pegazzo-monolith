@@ -50,6 +50,10 @@ class DocumentRepositoryMock:
         """Return the document with the given ID, or None."""
         return next((d for d in self.documents if d.id == document_id), None)
 
+    def exists_by_url(self, url: str) -> bool:
+        """Return True if a document already points to *url*."""
+        return any(d.url == url for d in self.documents)
+
     def car_exists(self, car_id: str) -> bool:
         """Return True if car_id is in the set of known cars."""
         return car_id in self.existing_cars
