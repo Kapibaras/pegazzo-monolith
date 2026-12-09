@@ -474,6 +474,16 @@ class TestDocumentUploadLimits:
         stored_uploads.head_document.assert_not_called()
         stored_uploads.delete_document.assert_not_called()
 
+    def test_confirm_of_a_used_key_for_another_entity_is_an_invalid_reference(self, authorized_client, stored_uploads):
+        authorized_client.document_repo.documents[0].url = CAR_KEY
+        authorized_client.document_repo.existing_cars.add("OTHER-CAR")
+
+        response = authorized_client.post("/pegazzo/management/documents", json=_confirm_body(entity_id="OTHER-CAR"))
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "invalid_upload_reference"
+        stored_uploads.delete_document.assert_not_called()
+
     def test_confirm_rejects_a_missing_file(self, authorized_client, stored_uploads):
         stored_uploads.head_document.return_value = None
 

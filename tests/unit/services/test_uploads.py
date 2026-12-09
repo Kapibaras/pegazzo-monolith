@@ -6,6 +6,7 @@ from botocore.exceptions import ClientError
 from app.config import UPLOADS
 from app.errors.document_analysis import EmptyFileException, FileTooLargeException
 from app.errors.upload import (
+    DocumentKeyInUseException,
     InvalidUploadReferenceException,
     UploadedFileMismatchException,
     UploadedFileMissingException,
@@ -18,6 +19,10 @@ FILE_UUID = "0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b"
 PUBLIC_URL = "https://pub.example.com"
 DOC_KEY = f"car/CAR-1/{FILE_UUID}.pdf"
 IMAGE_URL = f"{PUBLIC_URL}/car_photo/CAR-1/{FILE_UUID}.jpg"
+
+
+def _not_used(_key):
+    return False
 
 
 @pytest.fixture
@@ -62,7 +67,7 @@ class TestVerifyDocumentUpload:
     """Stored documents checked on confirmation."""
 
     def test_valid_document(self, storage):
-        verify_document_upload(DOC_KEY, "car", "CAR-1")
+        verify_document_upload(DOC_KEY, "car", "CAR-1", _not_used)
 
         storage.head_document.assert_called_once_with(DOC_KEY)
         storage.delete_document.assert_not_called()
@@ -81,16 +86,29 @@ class TestVerifyDocumentUpload:
     )
     def test_rejects_keys_not_issued_for_the_entity_without_touching_storage(self, storage, key):
         with pytest.raises(InvalidUploadReferenceException):
-            verify_document_upload(key, "car", "CAR-1")
+            verify_document_upload(key, "car", "CAR-1", _not_used)
 
         storage.head_document.assert_not_called()
         storage.delete_document.assert_not_called()
+
+    def test_rejects_a_key_already_used_without_touching_storage(self, storage):
+        with pytest.raises(DocumentKeyInUseException):
+            verify_document_upload(DOC_KEY, "car", "CAR-1", lambda _key: True)
+
+        storage.head_document.assert_not_called()
+        storage.delete_document.assert_not_called()
+
+    def test_checks_the_owner_before_the_key_use(self, storage):
+        with pytest.raises(InvalidUploadReferenceException):
+            verify_document_upload(DOC_KEY, "car", "OTHER", lambda _key: True)
+
+        storage.head_document.assert_not_called()
 
     def test_missing_file(self, storage):
         storage.head_document.return_value = None
 
         with pytest.raises(UploadedFileMissingException):
-            verify_document_upload(DOC_KEY, "car", "CAR-1")
+            verify_document_upload(DOC_KEY, "car", "CAR-1", _not_used)
 
         storage.delete_document.assert_not_called()
 
@@ -108,7 +126,7 @@ class TestVerifyDocumentUpload:
         storage.head_document.return_value = stored
 
         with pytest.raises(error):
-            verify_document_upload(DOC_KEY, "car", "CAR-1")
+            verify_document_upload(DOC_KEY, "car", "CAR-1", _not_used)
 
         storage.delete_document.assert_called_once_with(DOC_KEY)
 
@@ -117,7 +135,7 @@ class TestVerifyDocumentUpload:
         storage.delete_document.side_effect = ClientError({"Error": {"Code": "500"}}, "DeleteObject")
 
         with pytest.raises(EmptyFileException):
-            verify_document_upload(DOC_KEY, "car", "CAR-1")
+            verify_document_upload(DOC_KEY, "car", "CAR-1", _not_used)
 
 
 class TestVerifyImageUpload:

@@ -7,6 +7,7 @@ from app.config import UPLOADS
 from app.errors import PegazzoException
 from app.errors.document_analysis import EmptyFileException, FileTooLargeException
 from app.errors.upload import (
+    DocumentKeyInUseException,
     InvalidUploadReferenceException,
     UploadedFileMismatchException,
     UploadedFileMissingException,
@@ -30,11 +31,13 @@ def check_declared_size(size: int, max_bytes: int, index: int | None = None) -> 
         raise FileTooLargeException(index, max_bytes)
 
 
-def verify_document_upload(key: str, entity_type: str, entity_id: str) -> None:
-    """Check that *key* was issued for the entity and its stored file is valid; delete the file when it is not."""
+def verify_document_upload(key: str, entity_type: str, entity_id: str, key_in_use: Callable[[str], bool]) -> None:
+    """Check that *key* was issued for the entity, is not used yet and its stored file is valid; delete an invalid file."""
     extension = _own_key_extension(key, entity_type, entity_id, _DOCUMENT_EXTENSIONS)
     if extension is None:
         raise InvalidUploadReferenceException
+    if key_in_use(key):
+        raise DocumentKeyInUseException
     _verify_stored(
         r2.head_document(key),
         extension,

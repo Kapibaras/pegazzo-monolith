@@ -4,7 +4,6 @@ from app.config import UPLOADS
 from app.enum.crm import DocumentEntityType
 from app.enum.document import DocumentAnalysisStatus, DocumentCategory
 from app.errors.document import DocumentNotFoundException, EntityNotFoundException, InvalidContentTypeException
-from app.errors.upload import DocumentKeyInUseException
 from app.models.document import Document
 from app.repositories.document import DocumentRepository
 from app.schemas.document import (
@@ -43,9 +42,7 @@ class DocumentService:
     def create_document(self, data: DocumentConfirmSchema) -> DocumentResponseSchema:
         """Check the uploaded file, then create a Document record and link it to the target entity."""
         self._assert_entity_exists(data.entity_type, data.entity_id)
-        if self.repository.exists_by_url(data.key):
-            raise DocumentKeyInUseException
-        verify_document_upload(data.key, data.entity_type.value, data.entity_id)
+        verify_document_upload(data.key, data.entity_type.value, data.entity_id, self.repository.exists_by_url)
 
         document = Document(
             type=data.type,
