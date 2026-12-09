@@ -4,7 +4,7 @@ from typing import Any
 
 from pypdf import PdfReader, PdfWriter
 
-from app.config import AI
+from app.config import UPLOADS
 from app.config.constants import ExtractionConfig
 from app.documents.extraction.base import ExtractionFile
 from app.documents.extraction.errors import ExtractionError, InputTooLargeError
@@ -108,8 +108,8 @@ def prepare_files(files: list[ExtractionFile], doc_type: str) -> list[PreparedFi
         if not file.data:
             msg = f"File {index} is empty"
             raise ExtractionError(msg)
-        if len(file.data) > AI.MAX_DOCUMENT_BYTES:
-            msg = f"File {index} has {len(file.data)} bytes, over the limit of {AI.MAX_DOCUMENT_BYTES}"
+        if len(file.data) > UPLOADS.MAX_DOCUMENT_BYTES:
+            msg = f"File {index} has {len(file.data)} bytes, over the limit of {UPLOADS.MAX_DOCUMENT_BYTES}"
             raise InputTooLargeError(msg)
     strategy = page_strategy(doc_type)
     max_pages = get_max_pages(doc_type)

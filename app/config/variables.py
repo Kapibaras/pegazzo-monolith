@@ -42,6 +42,15 @@ class R2:
     PUBLIC_URL: str = os.getenv("R2_PUBLIC_URL", "")
 
 
+class UPLOADS:
+    """Upload size limits shared by the upload URLs, the confirmation checks and the extraction service."""
+
+    MAX_DOCUMENT_BYTES: int = int(
+        os.getenv("UPLOAD_MAX_DOCUMENT_BYTES") or os.getenv("AI_MAX_DOCUMENT_BYTES") or "15728640",
+    )
+    MAX_IMAGE_BYTES: int = int(os.getenv("UPLOAD_MAX_IMAGE_BYTES") or "10485760")
+
+
 class CELERY:
     """Celery task queue configuration."""
 
@@ -57,7 +66,6 @@ class AI:
     GOOGLE_API_KEY: str = os.getenv("GOOGLE_API_KEY", "")
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL") or "gemini-3.6-flash"
     GEMINI_TIMEOUT_SECONDS: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS") or "20")
-    MAX_DOCUMENT_BYTES: int = int(os.getenv("AI_MAX_DOCUMENT_BYTES") or "15728640")
     RETRY_BUDGET_SECONDS: float = float(os.getenv("AI_RETRY_BUDGET_SECONDS") or "20")
 
 
