@@ -6,6 +6,7 @@
   ],
   "has_expiry": true,
   "ai_analyzable": true,
+  "max_pages": 30,
   "document_label": "Mexican auto insurance policy cover sheet (car\u00e1tula de p\u00f3liza de seguro de autom\u00f3vil)",
   "expected_doc_type": "poliza",
   "expiry_field": "coverage_end",

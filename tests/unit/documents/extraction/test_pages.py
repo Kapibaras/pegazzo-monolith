@@ -1,15 +1,16 @@
 from io import BytesIO
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 import pytest
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import NameObject, NumberObject
 
 from app.config import AI
 from app.config.constants import ExtractionConfig
 from app.documents.extraction.base import ExtractionFile
 from app.documents.extraction.errors import ExtractionError, InputTooLargeError
 from app.documents.extraction.pages import page_strategy, prepare_file, prepare_files, select_pages
-from app.documents.registry import get_all_specs
+from app.documents.registry import DEFAULT_MAX_PAGES, get_all_specs
 
 
 class TestPageStrategyPerType:
@@ -110,9 +111,46 @@ class TestPrepareFile:
         with pytest.raises(ExtractionError, match="Unsupported content type"):
             prepare_file(ExtractionFile(jpeg, "image/gif"), "all")
 
+    def test_pdf_at_the_page_limit(self, pdf_factory):
+        prepared = prepare_file(ExtractionFile(pdf_factory(5), "application/pdf"), {"first": 2}, max_pages=5)
+
+        assert prepared.pages == [0, 1]
+
+    def test_pdf_over_the_page_limit(self, pdf_factory):
+        with pytest.raises(InputTooLargeError, match="6 pages, over the limit of 5"):
+            prepare_file(ExtractionFile(pdf_factory(6), "application/pdf"), {"first": 2}, max_pages=5)
+
+    def test_default_page_limit(self, pdf_factory):
+        with pytest.raises(InputTooLargeError, match=f"over the limit of {DEFAULT_MAX_PAGES}"):
+            prepare_file(ExtractionFile(pdf_factory(DEFAULT_MAX_PAGES + 1), "application/pdf"), "all")
+
+    def test_hostile_pdf_is_rejected_by_its_declared_count_without_reading_the_pages(self, pdf_factory):
+        data = pdf_factory(5000)
+
+        with (
+            patch("app.documents.extraction.pages.PdfReader.pages", new_callable=PropertyMock) as pages,
+            pytest.raises(InputTooLargeError, match="5000 pages"),
+        ):
+            prepare_file(ExtractionFile(data, "application/pdf"), {"first": 3}, max_pages=5)
+        pages.assert_not_called()
+
+    def test_understated_count_is_checked_against_the_real_pages(self, pdf_factory):
+        reader = PdfReader(BytesIO(pdf_factory(8)))
+        reader.trailer["/Root"]["/Pages"][NameObject("/Count")] = NumberObject(1)
+
+        with (
+            patch("app.documents.extraction.pages.PdfReader", return_value=reader),
+            pytest.raises(InputTooLargeError, match="8 pages, over the limit of 5"),
+        ):
+            prepare_file(ExtractionFile(b"%PDF", "application/pdf"), {"first": 3}, max_pages=5)
+
 
 class TestPrepareFiles:
     """The files of one analysis share the inline request limit."""
+
+    def test_uses_the_type_page_limit(self, pdf_factory):
+        with pytest.raises(InputTooLargeError, match="over the limit of 5"):
+            prepare_files([ExtractionFile(pdf_factory(6), "application/pdf")], "ine")
 
     def test_uses_the_type_strategy(self, pdf_factory):
         prepared = prepare_files([ExtractionFile(pdf_factory(5), "application/pdf")], "insurance_policy")
