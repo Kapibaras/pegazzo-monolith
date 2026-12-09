@@ -9,6 +9,7 @@ from .variables import (
     DOCS_PASSWORD,
     DOCS_USER,
     ENVIRONMENT,
+    UPLOADS,
 )
 
 __all__ = [
@@ -21,5 +22,6 @@ __all__ = [
     "DOCS_PASSWORD",
     "DOCS_USER",
     "ENVIRONMENT",
+    "UPLOADS",
     "AppConfig",
 ]

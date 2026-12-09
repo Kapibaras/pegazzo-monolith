@@ -5,7 +5,7 @@ import pytest
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import NameObject, NumberObject
 
-from app.config import AI
+from app.config import UPLOADS
 from app.config.constants import ExtractionConfig
 from app.documents.extraction.base import ExtractionFile
 from app.documents.extraction.errors import ExtractionError, InputTooLargeError
@@ -168,13 +168,13 @@ class TestPrepareFiles:
 
     def test_file_over_the_document_limit(self, jpeg):
         with (
-            patch.object(AI, "MAX_DOCUMENT_BYTES", len(jpeg) - 1),
+            patch.object(UPLOADS, "MAX_DOCUMENT_BYTES", len(jpeg) - 1),
             pytest.raises(InputTooLargeError, match="File 0 has"),
         ):
             prepare_files([ExtractionFile(jpeg, "image/jpeg")], "ine")
 
     def test_file_at_the_document_limit(self, jpeg):
-        with patch.object(AI, "MAX_DOCUMENT_BYTES", len(jpeg)):
+        with patch.object(UPLOADS, "MAX_DOCUMENT_BYTES", len(jpeg)):
             assert len(prepare_files([ExtractionFile(jpeg, "image/jpeg")], "ine")) == 1
 
     def test_over_the_inline_limit(self, jpeg):

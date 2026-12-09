@@ -6,6 +6,7 @@ from typing import Any
 from botocore.exceptions import ClientError
 
 from app.auth import AuthUser
+from app.config import UPLOADS
 from app.config.constants import DocumentConfig
 from app.documents.registry import REGISTRATION_DOCUMENT_TYPES, get_max_files, is_ai_analyzable, is_valid_for_entity
 from app.enum.auth import Role
@@ -136,8 +137,8 @@ class DocumentAnalysisService:
                 raise InvalidContentTypeException(file.content_type)
             if file.size <= 0:
                 raise EmptyFileException(index)
-            if file.size > DocumentConfig.MAX_FILE_BYTES:
-                raise FileTooLargeException(index, DocumentConfig.MAX_FILE_BYTES)
+            if file.size > UPLOADS.MAX_DOCUMENT_BYTES:
+                raise FileTooLargeException(index, UPLOADS.MAX_DOCUMENT_BYTES)
 
         analysis_id = uuid.uuid4()
         files = [
