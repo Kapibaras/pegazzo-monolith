@@ -6,6 +6,7 @@
   ],
   "has_expiry": true,
   "ai_analyzable": true,
+  "max_pages": 60,
   "default_pages": {
     "first": 2,
     "last": 1

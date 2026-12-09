@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.models.car import Associate, Insurance
+from tests.unit.conftest import IMAGES_PUBLIC_URL
 from tests.unit.routers.test_car_router import BASE_PAYLOAD
 
 ENDPOINT = "/pegazzo/management/cars"
@@ -120,16 +121,52 @@ class TestUpdateCar:
         car = authorized_client.car_repo.get_by_id(created_car)
         assert [a.id for a in car.associate] == [2]
 
+    @pytest.mark.usefixtures("stored_uploads")
     def test_update_image_urls(self, authorized_client, created_car):
-        response = authorized_client.patch(
-            f"{ENDPOINT}/{created_car}",
-            json={"agencyImage": "https://img.example/a.png", "photos": ["https://img.example/1.png"]},
-        )
+        agency = f"{IMAGES_PUBLIC_URL}/car_agency_image/{created_car}/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.jpg"
+        photo = f"{IMAGES_PUBLIC_URL}/car_photo/{created_car}/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.jpg"
+
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"agencyImage": agency, "photos": [photo]})
 
         assert response.status_code == 200
         data = response.json()
-        assert data["agencyImage"] == "https://img.example/a.png"
-        assert data["photos"] == ["https://img.example/1.png"]
+        assert data["agencyImage"] == agency
+        assert data["photos"] == [photo]
+
+    @pytest.mark.usefixtures("stored_uploads")
+    @pytest.mark.parametrize(
+        ("field", "path"),
+        [
+            ("agencyImage", None),
+            ("agencyImage", "car_agency_image/OTHER-CAR"),
+            ("agencyImage", "car_photo/{car}"),
+            ("photos", None),
+            ("photos", "car_agency_image/{car}"),
+        ],
+    )
+    def test_update_rejects_images_not_issued_for_the_car(self, authorized_client, created_car, field, path):
+        url = (
+            f"{IMAGES_PUBLIC_URL}/{path.format(car=created_car)}/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.jpg"
+            if path
+            else "https://img.example/a.png"
+        )
+        body = {field: [url] if field == "photos" else url}
+
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json=body)
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "invalid_upload_reference"
+
+    def test_update_keeps_images_the_car_already_has(self, authorized_client, created_car):
+        car = authorized_client.car_repo.get_by_id(created_car)
+        car.photos = ["https://legacy.example/transferred.jpg"]
+
+        response = authorized_client.patch(
+            f"{ENDPOINT}/{created_car}",
+            json={"photos": ["https://legacy.example/transferred.jpg"]},
+        )
+
+        assert response.status_code == 200
 
     def test_update_to_not_liquidated_requires_financing_data(self, authorized_client, created_car):
         response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"isFinancedLiquidated": False})

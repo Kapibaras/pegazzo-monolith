@@ -1,9 +1,12 @@
 {
   "name": "driver_license",
   "label_es": "Licencia de conducir",
-  "allowed_entity_types": ["driver"],
+  "allowed_entity_types": [
+    "driver"
+  ],
   "has_expiry": true,
   "ai_analyzable": true,
+  "max_pages": 5,
   "fields": {},
   "expected_fields": [],
   "optional_fields": [],

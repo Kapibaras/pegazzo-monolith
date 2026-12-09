@@ -6,6 +6,7 @@
   ],
   "has_expiry": false,
   "ai_analyzable": true,
+  "max_pages": 5,
   "document_label": "Mexican tax status certificate from the SAT (Constancia de Situaci\u00f3n Fiscal)",
   "expected_doc_type": "constancia de situacion fiscal",
   "expiry_field": null,

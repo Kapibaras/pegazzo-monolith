@@ -6,6 +6,7 @@
   ],
   "has_expiry": false,
   "ai_analyzable": true,
+  "max_pages": 10,
   "document_label": "Mexican vehicle sales invoice (factura CFDI de agencia)",
   "expected_doc_type": "factura",
   "expiry_field": null,

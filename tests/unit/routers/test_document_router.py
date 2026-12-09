@@ -2,11 +2,14 @@ from unittest.mock import patch
 
 import pytest
 
+from app.config import UPLOADS
+from app.storage.r2 import StoredObject
+
 PRESIGNED_PUT_URL = "https://r2.example.com/put-presigned"
 PRESIGNED_GET_URL = "https://r2.example.com/get-presigned"
 
 
-@pytest.mark.usefixtures("authorized_client", "client")
+@pytest.mark.usefixtures("authorized_client", "client", "stored_uploads")
 class TestDocumentRouter:
     """Tests for the document management endpoints."""
 
@@ -20,6 +23,7 @@ class TestDocumentRouter:
                 "/pegazzo/management/documents/upload-url",
                 json={
                     "filename": "contrato.pdf",
+                    "size": 1024,
                     "content_type": "application/pdf",
                     "entity_type": "car",
                     "entity_id": "ABC123DEF456789",
@@ -38,6 +42,7 @@ class TestDocumentRouter:
                 "/pegazzo/management/documents/upload-url",
                 json={
                     "filename": "licencia.jpg",
+                    "size": 1024,
                     "content_type": "image/jpeg",
                     "entity_type": "driver",
                     "entity_id": "DRV001",
@@ -54,6 +59,7 @@ class TestDocumentRouter:
                 "/pegazzo/management/documents/upload-url",
                 json={
                     "filename": "ine.png",
+                    "size": 1024,
                     "content_type": "image/png",
                     "entity_type": "guarantor",
                     "entity_id": "1",
@@ -69,6 +75,7 @@ class TestDocumentRouter:
             "/pegazzo/management/documents/upload-url",
             json={
                 "filename": "virus.exe",
+                "size": 1024,
                 "content_type": "application/octet-stream",
                 "entity_type": "car",
                 "entity_id": "ABC123DEF456789",
@@ -82,6 +89,7 @@ class TestDocumentRouter:
             "/pegazzo/management/documents/upload-url",
             json={
                 "filename": "doc.pdf",
+                "size": 1024,
                 "content_type": "application/pdf",
                 "entity_type": "car",
                 "entity_id": "NONEXISTENT",
@@ -102,7 +110,7 @@ class TestDocumentRouter:
             response = authorized_client.post(
                 "/pegazzo/management/documents",
                 json={
-                    "key": "car/ABC123DEF456789/some-uuid.pdf",
+                    "key": "car/ABC123DEF456789/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.pdf",
                     "type": "contract",
                     "entity_type": "car",
                     "entity_id": "ABC123DEF456789",
@@ -121,7 +129,7 @@ class TestDocumentRouter:
             response = authorized_client.post(
                 "/pegazzo/management/documents",
                 json={
-                    "key": "driver/DRV001/some-uuid.pdf",
+                    "key": "driver/DRV001/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.pdf",
                     "type": "driver_license",
                     "entity_type": "driver",
                     "entity_id": "DRV001",
@@ -136,7 +144,7 @@ class TestDocumentRouter:
             response = authorized_client.post(
                 "/pegazzo/management/documents",
                 json={
-                    "key": "guarantor/1/some-uuid.jpg",
+                    "key": "guarantor/1/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.pdf",
                     "type": "ine",
                     "entity_type": "guarantor",
                     "entity_id": "1",
@@ -150,6 +158,7 @@ class TestDocumentRouter:
                 "/pegazzo/management/documents/upload-url",
                 json={
                     "filename": "proof.pdf",
+                    "size": 1024,
                     "content_type": "application/pdf",
                     "entity_type": "garage",
                     "entity_id": "1",
@@ -163,6 +172,7 @@ class TestDocumentRouter:
             "/pegazzo/management/documents/upload-url",
             json={
                 "filename": "proof.pdf",
+                "size": 1024,
                 "content_type": "application/pdf",
                 "entity_type": "garage",
                 "entity_id": "999",
@@ -176,7 +186,7 @@ class TestDocumentRouter:
             response = authorized_client.post(
                 "/pegazzo/management/documents",
                 json={
-                    "key": "garage/1/some-uuid.pdf",
+                    "key": "garage/1/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.pdf",
                     "type": "proof_of_address",
                     "entity_type": "garage",
                     "entity_id": "1",
@@ -191,7 +201,7 @@ class TestDocumentRouter:
         response = authorized_client.post(
             "/pegazzo/management/documents",
             json={
-                "key": "garage/1/some-uuid.pdf",
+                "key": "garage/1/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.pdf",
                 "type": doc_type,
                 "entity_type": "garage",
                 "entity_id": "1",
@@ -203,7 +213,7 @@ class TestDocumentRouter:
         response = authorized_client.post(
             "/pegazzo/management/documents",
             json={
-                "key": "car/NOPE/uuid.pdf",
+                "key": "car/NOPE/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.pdf",
                 "type": "contract",
                 "entity_type": "car",
                 "entity_id": "NOPE",
@@ -217,6 +227,7 @@ class TestDocumentRouter:
             "/pegazzo/management/documents/upload-url",
             json={
                 "filename": "licencia.jpg",
+                "size": 1024,
                 "content_type": "image/jpeg",
                 "entity_type": "driver",
                 "entity_id": "DRV001",
@@ -229,7 +240,7 @@ class TestDocumentRouter:
         response = authorized_client.post(
             "/pegazzo/management/documents",
             json={
-                "key": "driver/DRV001/some-uuid.pdf",
+                "key": "driver/DRV001/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.pdf",
                 "type": "driver_license",
                 "entity_type": "driver",
                 "entity_id": "DRV001",
@@ -242,7 +253,7 @@ class TestDocumentRouter:
             authorized_client.post(
                 "/pegazzo/management/documents",
                 json={
-                    "key": "car/ABC123DEF456789/uuid.pdf",
+                    "key": "car/ABC123DEF456789/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.pdf",
                     "type": "contract",
                     "entity_type": "car",
                     "entity_id": "ABC123DEF456789",
@@ -256,7 +267,7 @@ class TestDocumentRouter:
             response = authorized_client.post(
                 "/pegazzo/management/documents",
                 json={
-                    "key": "car/ABC123DEF456789/uuid.pdf",
+                    "key": "car/ABC123DEF456789/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.pdf",
                     "type": "insurance_policy",
                     "entity_type": "car",
                     "entity_id": "ABC123DEF456789",
@@ -270,7 +281,7 @@ class TestDocumentRouter:
         response = authorized_client.post(
             "/pegazzo/management/documents",
             json={
-                "key": "car/ABC123DEF456789/uuid.pdf",
+                "key": "car/ABC123DEF456789/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.pdf",
                 "type": "nonexistent_type",
                 "entity_type": "car",
                 "entity_id": "ABC123DEF456789",
@@ -283,7 +294,7 @@ class TestDocumentRouter:
         response = authorized_client.post(
             "/pegazzo/management/documents",
             json={
-                "key": "car/ABC123DEF456789/uuid.pdf",
+                "key": "car/ABC123DEF456789/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.pdf",
                 "type": "ine",
                 "entity_type": "car",
                 "entity_id": "ABC123DEF456789",
@@ -357,7 +368,7 @@ class TestDocumentRouter:
             (
                 "post",
                 "/pegazzo/management/documents/upload-url",
-                {"filename": "f.pdf", "content_type": "application/pdf", "entity_type": "car", "entity_id": "X"},
+                {"filename": "f.pdf", "content_type": "application/pdf", "size": 1, "entity_type": "car", "entity_id": "X"},
             ),
             ("post", "/pegazzo/management/documents", {"key": "k", "type": "contract", "entity_type": "car", "entity_id": "X"}),
             ("get", "/pegazzo/management/documents/1", None),
@@ -368,3 +379,137 @@ class TestDocumentRouter:
         func = getattr(client, method)
         response = func(endpoint, json=body) if body else func(endpoint)
         assert response.status_code == 401
+
+
+FILE_UUID = "0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b"
+CAR_KEY = f"car/ABC123DEF456789/{FILE_UUID}.pdf"
+
+
+def _upload_body(**overrides):
+    return {
+        "filename": "contrato.pdf",
+        "content_type": "application/pdf",
+        "size": 1024,
+        "entity_type": "car",
+        "entity_id": "ABC123DEF456789",
+    } | overrides
+
+
+def _confirm_body(**overrides):
+    return {"key": CAR_KEY, "type": "contract", "entity_type": "car", "entity_id": "ABC123DEF456789"} | overrides
+
+
+@pytest.mark.usefixtures("authorized_client")
+class TestDocumentUploadLimits:
+    """Size limits before signing and checks of the stored file on confirmation."""
+
+    def test_signs_the_declared_size(self, authorized_client):
+        with patch("app.services.document.r2.generate_document_upload_url", return_value=PRESIGNED_PUT_URL) as signer:
+            response = authorized_client.post("/pegazzo/management/documents/upload-url", json=_upload_body(size=2048))
+
+        assert response.status_code == 200
+        assert signer.call_args.kwargs["content_length"] == 2048
+
+    def test_size_is_required(self, authorized_client):
+        body = _upload_body()
+        del body["size"]
+
+        response = authorized_client.post("/pegazzo/management/documents/upload-url", json=body)
+
+        assert response.status_code == 422
+
+    def test_empty_file(self, authorized_client):
+        response = authorized_client.post("/pegazzo/management/documents/upload-url", json=_upload_body(size=0))
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "empty_file"
+
+    def test_file_too_large_returns_the_limit(self, authorized_client):
+        with patch("app.services.document.r2.generate_document_upload_url") as signer:
+            response = authorized_client.post(
+                "/pegazzo/management/documents/upload-url",
+                json=_upload_body(size=UPLOADS.MAX_DOCUMENT_BYTES + 1),
+            )
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "file_too_large"
+        assert response.json()["max_bytes"] == UPLOADS.MAX_DOCUMENT_BYTES
+        signer.assert_not_called()
+
+    def test_file_at_the_limit_is_accepted(self, authorized_client):
+        with patch("app.services.document.r2.generate_document_upload_url", return_value=PRESIGNED_PUT_URL):
+            response = authorized_client.post(
+                "/pegazzo/management/documents/upload-url",
+                json=_upload_body(size=UPLOADS.MAX_DOCUMENT_BYTES),
+            )
+
+        assert response.status_code == 200
+
+    def test_confirm_checks_the_stored_file(self, authorized_client, stored_uploads):
+        with patch("app.services.document.r2.generate_document_read_url", return_value=PRESIGNED_GET_URL):
+            response = authorized_client.post("/pegazzo/management/documents", json=_confirm_body())
+
+        assert response.status_code == 201
+        stored_uploads.head_document.assert_called_once_with(CAR_KEY)
+
+    @pytest.mark.parametrize(
+        "key",
+        [f"tmp/analysis/{FILE_UUID}/0.pdf", f"car/OTHER-CAR/{FILE_UUID}.pdf", "car/ABC123DEF456789/doc.pdf"],
+    )
+    def test_confirm_rejects_keys_not_issued_for_the_entity(self, authorized_client, stored_uploads, key):
+        response = authorized_client.post("/pegazzo/management/documents", json=_confirm_body(key=key))
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "invalid_upload_reference"
+        stored_uploads.delete_document.assert_not_called()
+        assert len(authorized_client.document_repo.documents) == 1
+
+    def test_confirm_rejects_a_key_already_used(self, authorized_client, stored_uploads):
+        authorized_client.document_repo.documents[0].url = CAR_KEY
+
+        response = authorized_client.post("/pegazzo/management/documents", json=_confirm_body())
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "document_key_in_use"
+        stored_uploads.head_document.assert_not_called()
+        stored_uploads.delete_document.assert_not_called()
+
+    def test_confirm_of_a_used_key_for_another_entity_is_an_invalid_reference(self, authorized_client, stored_uploads):
+        authorized_client.document_repo.documents[0].url = CAR_KEY
+        authorized_client.document_repo.existing_cars.add("OTHER-CAR")
+
+        response = authorized_client.post("/pegazzo/management/documents", json=_confirm_body(entity_id="OTHER-CAR"))
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "invalid_upload_reference"
+        stored_uploads.delete_document.assert_not_called()
+
+    def test_confirm_rejects_a_missing_file(self, authorized_client, stored_uploads):
+        stored_uploads.head_document.return_value = None
+
+        response = authorized_client.post("/pegazzo/management/documents", json=_confirm_body())
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "uploaded_file_missing"
+
+    def test_confirm_deletes_an_oversized_file(self, authorized_client, stored_uploads):
+        stored_uploads.head_document.return_value = StoredObject(
+            size=UPLOADS.MAX_DOCUMENT_BYTES + 1,
+            content_type="application/pdf",
+        )
+
+        response = authorized_client.post("/pegazzo/management/documents", json=_confirm_body())
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "file_too_large"
+        stored_uploads.delete_document.assert_called_once_with(CAR_KEY)
+        assert len(authorized_client.document_repo.documents) == 1
+
+    def test_confirm_deletes_a_file_with_another_content_type(self, authorized_client, stored_uploads):
+        stored_uploads.head_document.return_value = StoredObject(size=10, content_type="image/png")
+
+        response = authorized_client.post("/pegazzo/management/documents", json=_confirm_body())
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "uploaded_file_mismatch"
+        stored_uploads.delete_document.assert_called_once_with(CAR_KEY)

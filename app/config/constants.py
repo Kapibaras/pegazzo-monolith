@@ -5,7 +5,6 @@ class DocumentConfig:
     """Document-related configuration constants."""
 
     EXPIRING_SOON_DAYS = 30
-    MAX_FILE_BYTES = 15 * 1024 * 1024
     PRESIGNED_URL_EXPIRES_SECONDS = 3600
     ANALYSIS_RETENTION_HOURS = 24
 

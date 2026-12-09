@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,6 +9,8 @@ from app.dependencies import RepositoryFactory
 from app.enum.auth import Role
 from app.main import app
 from app.models.users import User
+from app.storage import r2
+from app.storage.r2 import StoredObject
 from tests.mocks import (
     AssociateRepositoryMock,
     BalanceRepositoryMock,
@@ -24,6 +26,8 @@ from tests.mocks import (
     UserRepositoryMock,
 )
 from tests.unit.sqlite_session import analysis_db  # noqa: F401 - shared fixture
+
+IMAGES_PUBLIC_URL = "https://pub.example.com"
 
 user_repo_mock = UserRepositoryMock()
 _initial_user = user_repo_mock.users[0]
@@ -220,3 +224,14 @@ def admin_authorized_client():
     )
 
     return c
+
+
+@pytest.fixture
+def stored_uploads(monkeypatch):
+    storage = MagicMock()
+    storage.head_document.return_value = StoredObject(size=1024, content_type="application/pdf")
+    storage.head_image.return_value = StoredObject(size=1024, content_type="image/jpeg")
+    monkeypatch.setattr(r2.R2, "PUBLIC_URL", IMAGES_PUBLIC_URL)
+    for name in ("head_document", "head_image", "delete_document", "delete_image"):
+        monkeypatch.setattr(r2, name, getattr(storage, name))
+    return storage

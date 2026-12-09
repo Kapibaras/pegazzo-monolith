@@ -6,6 +6,7 @@ from typing import Any
 from botocore.exceptions import ClientError
 
 from app.auth import AuthUser
+from app.config import UPLOADS
 from app.config.constants import DocumentConfig
 from app.documents.registry import REGISTRATION_DOCUMENT_TYPES, get_max_files, is_ai_analyzable, is_valid_for_entity
 from app.enum.auth import Role
@@ -20,12 +21,11 @@ from app.errors.document_analysis import (
     AnalysisNotAnalyzedException,
     AnalysisNotFoundException,
     DocumentTypeNotAllowedException,
-    EmptyFileException,
-    FileTooLargeException,
     ManualEntryNotAllowedException,
     ManualEntryRequiresOwnerException,
     TooManyFilesException,
 )
+from app.errors.upload import UploadedFileMismatchException
 from app.models.document import Document
 from app.models.document_analysis import DocumentAnalysis
 from app.repositories.document import DocumentRepository
@@ -36,6 +36,7 @@ from app.schemas.document_analysis import (
     AnalysisUploadUrlRequestSchema,
     AnalysisUploadUrlResponseSchema,
 )
+from app.services.uploads import check_declared_size
 from app.storage import r2
 from app.utils.logging_config import logger
 
@@ -134,10 +135,7 @@ class DocumentAnalysisService:
         for index, file in enumerate(data.files):
             if file.content_type not in ALLOWED_CONTENT_TYPES:
                 raise InvalidContentTypeException(file.content_type)
-            if file.size <= 0:
-                raise EmptyFileException(index)
-            if file.size > DocumentConfig.MAX_FILE_BYTES:
-                raise FileTooLargeException(index, DocumentConfig.MAX_FILE_BYTES)
+            check_declared_size(file.size, UPLOADS.MAX_DOCUMENT_BYTES, index)
 
         analysis_id = uuid.uuid4()
         files = [
@@ -214,6 +212,8 @@ class DocumentAnalysisService:
                 expected = file.get("etag")
                 if (requires_etag and not expected) or (expected and stored.etag != expected):
                     raise AnalysisFileChangedException(analysis.id, index)
+                if stored.size != file["size"] or stored.content_type != file["content_type"]:
+                    raise UploadedFileMismatchException
 
         result = PromotionResult()
         try:
