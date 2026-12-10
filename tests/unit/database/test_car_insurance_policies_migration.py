@@ -172,6 +172,16 @@ class TestDowngrade:
             ("POL-PLAT", "Amplia Plataformas P"),
         ]
 
+    def test_upgrade_again_skips_cars_left_without_a_policy(self, migration, old_db):
+        _run(old_db, migration.upgrade)
+        with old_db.begin() as conn:
+            conn.execute(text("DELETE FROM car_insurance_policy WHERE car_id = 'C-BLANK'"))
+        _run(old_db, migration.downgrade)
+
+        _run(old_db, migration.upgrade)
+
+        assert _rows(old_db, "SELECT car_id FROM car_insurance_policy ORDER BY car_id") == [("C-AMPLIA",), ("C-SPACES",)]
+
     def test_car_without_policies_keeps_null(self, migration, old_db):
         _run(old_db, migration.upgrade)
         with old_db.begin() as conn:

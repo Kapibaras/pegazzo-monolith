@@ -5,9 +5,10 @@ Revises: f2c6a9d4e8b1
 Create Date: 2026-12-09 19:00:00.000000
 
 Upgrade:
-- New table car_insurance_policy. Every car gets one policy copied from its policy columns: origin PARTICULAR,
-  the old policy_type text (the coverage, e.g. "Amplia") goes to coverage_package, policy_expiration_date to
-  expiration_date as is.
+- New table car_insurance_policy. Every car with a policy gets one row copied from its policy columns: origin
+  PARTICULAR, the old policy_type text (the coverage, e.g. "Amplia") goes to coverage_package,
+  policy_expiration_date to expiration_date as is. Cars without a policy (NULL columns, only possible after a
+  downgrade) get none.
 - Drops policy_number, insurance_provider_id, policy_expiration_date and policy_type from car.
 - New nullable column insurance.email and a unique index on lower(insurance.name). Fails listing the duplicated
   names, ignoring case.
@@ -84,6 +85,7 @@ def upgrade() -> None:
         SELECT id, insurance_provider_id, policy_number, 'PARTICULAR', NULLIF(TRIM(policy_type), ''),
             policy_expiration_date, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
         FROM car
+        WHERE policy_number IS NOT NULL AND insurance_provider_id IS NOT NULL AND policy_expiration_date IS NOT NULL
         """
     )
 
