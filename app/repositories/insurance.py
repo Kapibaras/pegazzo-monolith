@@ -1,5 +1,9 @@
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+
 from app.errors.database import DBOperationError
-from app.models.car import Car, Insurance
+from app.models.car import Insurance
+from app.models.car_insurance_policy import CarInsurancePolicy
 from app.utils.logging_config import logger
 
 from .abstract import DBRepository
@@ -14,8 +18,8 @@ class InsuranceRepository(DBRepository):
         return self.db.query(Insurance).filter(Insurance.id == insurance_id).first()
 
     def get_by_name(self, name: str) -> Insurance | None:
-        """Retrieve an insurance provider by name."""
-        return self.db.query(Insurance).filter(Insurance.name == name).first()
+        """Retrieve an insurance provider by name, ignoring case."""
+        return self.db.query(Insurance).filter(func.lower(Insurance.name) == name.lower()).first()
 
     def list_all(self, search: str | None = None) -> list[Insurance]:
         """List all insurance providers, optionally filtered by name."""
@@ -24,9 +28,24 @@ class InsuranceRepository(DBRepository):
             query = query.filter(Insurance.name.ilike(f"%{escape_like(search)}%", escape="\\"))
         return query.all()
 
-    def is_referenced_by_car(self, insurance_id: int) -> bool:
-        """Check whether any car references this insurance provider."""
-        return self.db.query(Car).filter(Car.insurance_provider_id == insurance_id).first() is not None
+    def is_used_by_policy(self, insurance_id: int) -> bool:
+        """Check whether any car insurance policy uses this insurance provider."""
+        return (
+            self.db.query(CarInsurancePolicy.id).filter(CarInsurancePolicy.insurance_provider_id == insurance_id).first()
+            is not None
+        )
+
+    def count_cars_by_insurer(self, insurance_ids: list[int]) -> dict[int, int]:
+        """Return, per insurance provider id, how many distinct cars have at least one policy of it."""
+        if not insurance_ids:
+            return {}
+        rows = (
+            self.db.query(CarInsurancePolicy.insurance_provider_id, func.count(func.distinct(CarInsurancePolicy.car_id)))
+            .filter(CarInsurancePolicy.insurance_provider_id.in_(insurance_ids))
+            .group_by(CarInsurancePolicy.insurance_provider_id)
+            .all()
+        )
+        return dict(rows)
 
     def create(self, insurance: Insurance) -> Insurance:
         """Create a new insurance provider."""
@@ -34,6 +53,9 @@ class InsuranceRepository(DBRepository):
             self.db.add(insurance)
             self.db.commit()
             self.db.refresh(insurance)
+        except IntegrityError:
+            self.db.rollback()
+            raise
         except Exception as ex:
             self.db.rollback()
             logger.error("Error creating insurance provider due to: %s", ex, exc_info=True)
@@ -45,6 +67,9 @@ class InsuranceRepository(DBRepository):
         try:
             self.db.commit()
             self.db.refresh(insurance)
+        except IntegrityError:
+            self.db.rollback()
+            raise
         except Exception as ex:
             self.db.rollback()
             logger.error("Error updating insurance provider %s due to: %s", insurance.id, ex, exc_info=True)

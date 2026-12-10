@@ -32,9 +32,6 @@ def _make_car(car_id: str, make: str, model: str, year: str = "2022") -> Car:
         is_financed_liquidated=True,
         features={},
         details={},
-        insurance_provider_id=1,
-        policy_number="POL",
-        policy_type="FULL",
     )
 
 

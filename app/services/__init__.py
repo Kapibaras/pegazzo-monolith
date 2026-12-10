@@ -3,6 +3,7 @@ from .auth import AuthService
 from .balance import BalanceService
 from .car import CarService
 from .car_folio import CarFolioService
+from .car_insurance_policy import CarInsurancePolicyService
 from .car_model import CarModelService
 from .document import DocumentService
 from .document_analysis import DocumentAnalysisService
@@ -18,6 +19,7 @@ __all__ = [
     "AuthService",
     "BalanceService",
     "CarFolioService",
+    "CarInsurancePolicyService",
     "CarModelService",
     "CarService",
     "DocumentAnalysisService",
