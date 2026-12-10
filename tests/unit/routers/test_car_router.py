@@ -35,10 +35,6 @@ BASE_PAYLOAD = {
     "legalOwnerName": "Juan",
     "legalOwnerSurnames": "García López",
     "isFinancedLiquidated": True,
-    "insuranceProviderId": 1,
-    "policyNumber": "POL-001",
-    "policyExpirationDate": _future_date(365),
-    "policyType": "FULL",
 }
 
 
@@ -107,17 +103,13 @@ class TestCarRouter:
         assert response.status_code == 400
         assert "ABC-1234" in response.json()["detail"]
 
-    def test_create_car_policy_expiration_in_past(self, authorized_client):
-        payload = {**BASE_PAYLOAD, "policyExpirationDate": _past_date()}
+    def test_create_car_without_policy_ignores_former_policy_fields(self, authorized_client):
+        payload = {**BASE_PAYLOAD, "insuranceProviderId": 9999, "policyNumber": "POL-001", "policyExpirationDate": _past_date()}
         response = authorized_client.post("/pegazzo/management/cars", json=payload)
-        assert response.status_code == 400
-        assert "past" in response.json()["detail"].lower()
 
-    def test_create_car_nonexistent_insurance_provider(self, authorized_client):
-        payload = {**BASE_PAYLOAD, "insuranceProviderId": 9999}
-        response = authorized_client.post("/pegazzo/management/cars", json=payload)
-        assert response.status_code == 400
-        assert "9999" in response.json()["detail"]
+        assert response.status_code == 201
+        assert "policyNumber" not in response.json()
+        assert "insuranceProviderId" not in response.json()
 
     def test_create_car_nonexistent_associate(self, authorized_client):
         payload = {**BASE_PAYLOAD, "associateId": 9999}
@@ -321,7 +313,6 @@ class TestCarRouter:
         """Create CAR-001 in the mock and return the Car instance."""
         client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
         car = client.car_repo.get_by_id("CAR-001")
-        car.insurance_provider = client.car_repo.insurances[0]
         car.associate = []
         return car
 
@@ -346,8 +337,8 @@ class TestCarRouter:
         assert data["documents"] == []
         assert data["assignedDriver"] is None
         assert data["associate"] is None
-        assert data["insurance"]["name"] == "AXA"
-        assert data["insurance"]["policyNumber"] == BASE_PAYLOAD["policyNumber"]
+        assert data["policies"] == []
+        assert "insurance" not in data
 
     def test_get_car_with_documents_expiry_status(self, authorized_client):
         """Documents with expiry_date get a computed expiry_status."""

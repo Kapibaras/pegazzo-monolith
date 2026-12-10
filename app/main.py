@@ -19,6 +19,7 @@ from app.routers import (
     associate_router,
     auth_router,
     balance_router,
+    car_insurance_policy_router,
     car_model_router,
     car_router,
     document_analysis_router,
@@ -178,6 +179,7 @@ app.include_router(insurance_router, prefix="/pegazzo")
 app.include_router(associate_router, prefix="/pegazzo")
 app.include_router(car_model_router, prefix="/pegazzo")
 app.include_router(car_router, prefix="/pegazzo")
+app.include_router(car_insurance_policy_router, prefix="/pegazzo")
 app.include_router(document_analysis_router, prefix="/pegazzo")
 app.include_router(document_router, prefix="/pegazzo")
 app.include_router(driver_router, prefix="/pegazzo")

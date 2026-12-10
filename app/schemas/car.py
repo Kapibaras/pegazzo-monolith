@@ -8,6 +8,7 @@ from pydantic.alias_generators import to_camel
 
 from app.enum.balance import SortOrder
 from app.enum.crm import CarSortBy, CarStatus, CarTransmission, DocumentExpiryStatus
+from app.schemas.car_insurance_policy import CarInsurancePolicySchema
 from app.schemas.types import RequestUTCDatetime
 from app.utils.car import CAR_COLORS, canonical_car_color, normalize_agency_color
 
@@ -110,12 +111,6 @@ class CarSchema(BaseModel):
                 )
         return self
 
-    # Insurance (required)
-    insurance_provider_id: int = Field(..., description="FK to insurance table")
-    policy_number: str = Field(..., min_length=1, max_length=30)
-    policy_expiration_date: RequestUTCDatetime
-    policy_type: str = Field(..., min_length=1, max_length=20)
-
     # Associate (optional)
     associate_id: int | None = Field(default=None, description="FK to associate table")
 
@@ -187,12 +182,6 @@ class CarUpdateSchema(BaseModel):
     # Optional
     features: Any | None = Field(default=None)
     details: Any | None = Field(default=None)
-
-    # Insurance / policy
-    insurance_provider_id: int | None = Field(default=None, description="FK to insurance table")
-    policy_number: str | None = Field(default=None, min_length=1, max_length=30)
-    policy_expiration_date: RequestUTCDatetime | None = Field(default=None)
-    policy_type: str | None = Field(default=None, min_length=1, max_length=20)
 
     # Associate
     associate_id: int | None = Field(default=None, description="FK to associate table")
@@ -352,27 +341,11 @@ class CarResponseSchema(BaseModel):
     tires: list[CarTireSchema] = Field(default_factory=list)
     features: Any | None = None
     details: Any | None = None
-    insurance_provider_id: int
-    policy_number: str
-    policy_expiration_date: Any
-    policy_type: str
     agency_image: str | None = None
     photos: Any | None = None
     archived_at: Any | None = None
     created_at: Any
     updated_at: Any
-
-
-class InsuranceDetailSchema(BaseModel):
-    """Insurance provider plus policy fields for the car detail response."""
-
-    model_config = _CAMEL
-
-    id: int
-    name: str
-    policy_number: str
-    policy_expiration_date: Any
-    policy_type: str
 
 
 class AssociateDetailSchema(BaseModel):
@@ -452,7 +425,7 @@ class CarDetailResponseSchema(BaseModel):
     archived_at: Any | None = None
     created_at: Any
     updated_at: Any
-    insurance: InsuranceDetailSchema
+    policies: list[CarInsurancePolicySchema] = Field(default_factory=list)
     associate: AssociateDetailSchema | None = None
     documents: list[DocumentDetailSchema] = Field(default_factory=list)
     assigned_driver: AssignedDriverSchema | None = None

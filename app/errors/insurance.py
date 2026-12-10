@@ -24,10 +24,11 @@ class InsuranceNameAlreadyExistsException(PegazzoException):
 
 
 class InsuranceInUseException(PegazzoException):
-    """Exception raised when trying to delete an insurance provider that is referenced by a car."""
+    """Exception raised when trying to delete an insurance provider that a car insurance policy uses."""
 
     def __init__(self, insurance_id: int):
         super().__init__(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Insurance provider '{insurance_id}' cannot be deleted because it is referenced by one or more cars",
+            detail=f"Insurance provider '{insurance_id}' cannot be deleted because one or more car policies use it",
+            code="insurance_in_use",
         )

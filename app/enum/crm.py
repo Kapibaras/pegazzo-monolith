@@ -44,6 +44,13 @@ class TirePosition(StrEnum):
     RR = "RR"
 
 
+class InsurancePolicyOrigin(StrEnum):
+    """Enum for who provides an insurance policy: the platform (Plataforma) or the owner (Particular)."""
+
+    PLATFORM = "PLATFORM"
+    PARTICULAR = "PARTICULAR"
+
+
 class CarSortBy(StrEnum):
     """Enum for car list sort fields."""
 
