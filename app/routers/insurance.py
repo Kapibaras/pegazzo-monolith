@@ -71,6 +71,6 @@ def delete_insurance(
     service: InsuranceService = Depends(ServiceFactory.insurance_service),
     _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
 ) -> ActionSuccess:
-    """Delete an insurance provider. Blocked if referenced by any car."""
+    """Delete an insurance provider. Blocked while any car insurance policy uses it."""
     service.delete(insurance_id=insurance_id)
     return {"message": "Insurance provider deleted successfully"}

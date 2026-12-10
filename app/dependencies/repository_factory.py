@@ -4,6 +4,7 @@ from app.database import get_db
 from app.repositories import (
     AssociateRepository,
     BalanceRepository,
+    CarInsurancePolicyRepository,
     CarModelRepository,
     CarRepository,
     DocumentAnalysisRepository,
@@ -122,6 +123,11 @@ class RepositoryFactory:
     def driver_repository(db_session=Depends(get_db)):
         """Provide an instance of DriverRepository."""
         yield DriverRepository(db_session)
+
+    @staticmethod
+    def car_insurance_policy_repository(db_session=Depends(get_db)):
+        """Provide an instance of CarInsurancePolicyRepository."""
+        yield CarInsurancePolicyRepository(db_session)
 
     @staticmethod
     def garage_repository(db_session=Depends(get_db)):

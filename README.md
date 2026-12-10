@@ -345,6 +345,36 @@ One row per position (`FL`, `FR`, `RL`, `RR`, unique per car) with `brand`, `mil
 - `notes`: read from `details.notes` and returned at the top level of the car responses.
 - `unit_value`, `public_vehicle_registry` and `alta_public_vehicle_registry` were removed; requests that still send them are accepted and the fields are ignored.
 
+### Insurance policies (`car_insurance_policy`)
+
+A car has up to two policies at the same time, of any origin (`InsurancePolicyConfig.MAX_PER_CAR`). A car without policies is valid; the completeness of the policies section belongs to the sectioned registration (PGZ-183).
+
+| Field | Notes |
+|---|---|
+| `insurance_provider_id` | Must exist |
+| `policy_number` | Up to 30 characters, not unique (cars of a fleet may share a policy) |
+| `origin` | `PLATFORM` (Plataforma, included by the platform) or `PARTICULAR` (Particular, contracted by the owner) |
+| `coverage_package` | Optional free text printed on the policy as "Paquete" (`AMPLIA`, `LIMITADA`…); same name as the extraction field `package` |
+| `start_date` | Optional, must be before `expiration_date` |
+| `expiration_date` | Cannot be in the past when it is sent |
+| `agent_name`, `agent_phone`, `agent_email` | Optional agent contact |
+
+Endpoints (`OWNER`, `ADMIN`):
+
+| Method | Path | Errors |
+|---|---|---|
+| `POST` | `/management/cars/{car_id}/policies` | `400 car_policy_limit_reached` when the car already has two |
+| `PATCH` | `/management/cars/{car_id}/policies/{policy_id}` | Only the fields sent are validated and changed; `coverage_package`, `start_date` and the agent fields accept `null` |
+| `DELETE` | `/management/cars/{car_id}/policies/{policy_id}` | |
+
+Every endpoint answers `404` for a car that does not exist or was deleted and for a policy of another car, `400` for an insurer that does not exist or an expiration in the past, and `400 policy_start_not_before_expiration`. The two-policy limit is counted under a lock on the car row, so two concurrent requests cannot add a third policy. The car detail returns `policies[]` (insurer, policy data, agent contact and `expiryStatus`) instead of the former `insurance` block, and the car create / update / list responses no longer have `insuranceProviderId`, `policyNumber`, `policyExpirationDate` and `policyType` (requests that still send them are accepted and the fields are ignored).
+
+Telephones (`agent_phone` and each insurer telephone, `Telephone` in `app/schemas/types.py`) accept digits, spaces, hyphens, parentheses and a leading `+`, up to 20 characters with at least 7 digits, stored trimmed. Emails are validated with `email-validator` and stored lower-cased.
+
+### Insurance providers (`insurance`)
+
+`name` is unique ignoring case (index `uq_insurance_name_lower`), `email` is optional and `telephones` is optional with each item validated. `carCount` is the number of distinct cars with at least one policy of the insurer, and deleting an insurer answers `400 insurance_in_use` while a policy uses it.
+
 
 ## 📂 Project Structure
 

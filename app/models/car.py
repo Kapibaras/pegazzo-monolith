@@ -54,14 +54,15 @@ class Car(Base):
     associate = relationship("Associate", secondary=associate_car, back_populates="cars")
     documents = relationship("Document", secondary=car_document_table)
     tires = relationship("CarTire", order_by="CarTire.position", cascade="all, delete-orphan", passive_deletes=True)
+    insurance_policies = relationship(
+        "CarInsurancePolicy",
+        order_by="CarInsurancePolicy.id",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     battery_model = Column(String(20), nullable=False)
     battery_serial_number = Column(String(30), nullable=False)
     battery_date = Column(DateTime(timezone=True), default=func.now(), nullable=False)
-    policy_number = Column(String(30), nullable=False)
-    insurance_provider_id = Column(Integer, ForeignKey("insurance.id"), nullable=False)
-    insurance_provider = relationship("Insurance", back_populates="cars")
-    policy_expiration_date = Column(DateTime(timezone=True), default=func.now(), nullable=False)
-    policy_type = Column(String(20), nullable=False)
     is_financed_liquidated = Column(Boolean, nullable=False)
     financing_agency = Column(String(100), nullable=True)
     financing_purchase_date = Column(Date, nullable=True)
@@ -84,18 +85,16 @@ class Car(Base):
 
 
 class Insurance(Base):
-    """Insurance model class."""
+    """Insurance model class. The name is unique ignoring case."""
 
     __tablename__ = "insurance"
     id = Column(Integer, primary_key=True, nullable=False)
     name = Column(String(50), nullable=False)
+    email = Column(String(254), nullable=True)
     telephones = Column(ARRAY(String), nullable=False)
-    cars = relationship("Car", back_populates="insurance_provider")
 
-    @property
-    def car_count(self) -> int:
-        """Number of cars insured by this provider."""
-        return len(self.cars)
+
+Index("uq_insurance_name_lower", func.lower(Insurance.name), unique=True)
 
 
 class Associate(Base):

@@ -1,5 +1,6 @@
 from .associate_repository_mock import AssociateRepositoryMock
 from .balance_repository_mock import BalanceRepositoryMock
+from .car_insurance_policy_repository_mock import CarInsurancePolicyRepositoryMock
 from .car_model_repository_mock import CarModelRepositoryMock
 from .car_repository_mock import CarRepositoryMock
 from .document_analysis_repository_mock import DocumentAnalysisRepositoryMock
@@ -14,6 +15,7 @@ from .user_repository_mock import UserRepositoryMock
 __all__ = [
     "AssociateRepositoryMock",
     "BalanceRepositoryMock",
+    "CarInsurancePolicyRepositoryMock",
     "CarModelRepositoryMock",
     "CarRepositoryMock",
     "DocumentAnalysisRepositoryMock",

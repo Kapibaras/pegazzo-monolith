@@ -29,6 +29,12 @@ class GuarantorConfig:
     MAX_PER_DRIVER = 5
 
 
+class InsurancePolicyConfig:
+    """Insurance policy configuration constants."""
+
+    MAX_PER_CAR = 2
+
+
 class AppConfig:
     """Application configuration constants."""
 
