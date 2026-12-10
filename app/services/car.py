@@ -14,8 +14,6 @@ from app.errors.car import (
     CarPlateAlreadyExistsException,
     CarStatusNotAssignableException,
     CarVinAlreadyExistsException,
-    InsuranceProviderNotFoundException,
-    PolicyExpirationDateInPastException,
 )
 from app.models.car import Car
 from app.repositories.car import CarRepository
@@ -29,10 +27,10 @@ from app.schemas.car import (
     CarTireSchema,
     CarUpdateSchema,
     DocumentDetailSchema,
-    InsuranceDetailSchema,
     PaginationSchema,
 )
 from app.schemas.user import ActionSuccess
+from app.services.car_insurance_policy import to_policy_schema
 from app.storage import r2
 from app.utils.dates import compute_expiry_status
 from app.utils.logging_config import logger
@@ -95,15 +93,6 @@ class CarService:
                 telephones=a.telephones,
             )
 
-        ins = car.insurance_provider
-        insurance = InsuranceDetailSchema(
-            id=ins.id,
-            name=ins.name,
-            policy_number=car.policy_number,
-            policy_expiration_date=car.policy_expiration_date,
-            policy_type=car.policy_type,
-        )
-
         return CarDetailResponseSchema(
             id=car.id,
             make=car.make,
@@ -143,7 +132,7 @@ class CarService:
             archived_at=car.archived_at,
             created_at=car.created_at,
             updated_at=car.updated_at,
-            insurance=insurance,
+            policies=[to_policy_schema(policy) for policy in car.insurance_policies],
             associate=associate,
             documents=documents,
             assigned_driver=assigned_driver,
@@ -186,13 +175,6 @@ class CarService:
         if self.repository.get_by_plate(data.plate):
             raise CarPlateAlreadyExistsException(data.plate)
 
-        now_utc = datetime.now(UTC)
-        if data.policy_expiration_date <= now_utc:
-            raise PolicyExpirationDateInPastException
-
-        if not self.repository.get_insurance_by_id(data.insurance_provider_id):
-            raise InsuranceProviderNotFoundException(data.insurance_provider_id)
-
         associate = None
         if data.associate_id is not None:
             associate = self.repository.get_associate_by_id(data.associate_id)
@@ -231,10 +213,6 @@ class CarService:
             financing_contract_number=None if data.is_financed_liquidated else data.financing_contract_number,
             features=data.features,
             details=data.details,
-            insurance_provider_id=data.insurance_provider_id,
-            policy_number=data.policy_number,
-            policy_expiration_date=data.policy_expiration_date,
-            policy_type=data.policy_type,
         )
 
         return self.repository.create_car(car, associate)
@@ -248,12 +226,6 @@ class CarService:
 
         if data.plate is not None and self.repository.get_by_plate(data.plate, exclude_id=car.id):
             raise CarPlateAlreadyExistsException(data.plate)
-
-        if data.policy_expiration_date is not None and data.policy_expiration_date <= datetime.now(UTC):
-            raise PolicyExpirationDateInPastException
-
-        if data.insurance_provider_id is not None and not self.repository.get_insurance_by_id(data.insurance_provider_id):
-            raise InsuranceProviderNotFoundException(data.insurance_provider_id)
 
         associate = None
         if data.associate_id is not None:
