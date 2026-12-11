@@ -1,7 +1,13 @@
+from app.enum.auth import Role
 from app.errors.associate import AssociateInUseException, AssociateNotFoundException
 from app.models.car import Associate
 from app.repositories.associate import AssociateRepository
-from app.schemas.associate import AssociatePatchSchema, AssociateSchema
+from app.schemas.associate import (
+    AssociatePatchSchema,
+    AssociateResponseSchema,
+    AssociateSchema,
+    AssociateSummarySchema,
+)
 
 
 class AssociateService:
@@ -19,9 +25,15 @@ class AssociateService:
         )
         return self.repository.create(associate)
 
-    def list_all(self, search: str | None = None) -> list[Associate]:
-        """List all associates."""
-        return self.repository.list_all(search=search)
+    def list_all(
+        self,
+        user_role: str,
+        search: str | None = None,
+    ) -> list[AssociateResponseSchema] | list[AssociateSummarySchema]:
+        """List all associates; an administrator only gets their identity and telephones."""
+        associates = self.repository.list_all(search=search)
+        schema = AssociateSummarySchema if user_role == Role.ADMIN else AssociateResponseSchema
+        return [schema.model_validate(associate) for associate in associates]
 
     def get(self, associate_id: int) -> Associate:
         """Retrieve an associate with its linked cars."""
