@@ -57,3 +57,19 @@ class TestSeeders:
         # Assert
         existing_role_db.add.assert_not_called()
         existing_role_db.commit.assert_called_once()
+
+    def test_postgres_associate_sequence_follows_seeded_ids(self, mock_db):
+        mock_db.get_bind.return_value.dialect.name = "postgresql"
+
+        seeders(mock_db)
+
+        statement = str(mock_db.execute.call_args.args[0])
+        assert "setval(pg_get_serial_sequence('associate', 'id')" in statement
+        mock_db.commit.assert_called_once()
+
+    def test_sequence_untouched_outside_postgres(self, mock_db):
+        mock_db.get_bind.return_value.dialect.name = "sqlite"
+
+        seeders(mock_db)
+
+        mock_db.execute.assert_not_called()
