@@ -143,3 +143,43 @@ class TestAssociateRouter:
     def test_get_associate_unauthenticated(self, client):
         response = client.get(f"{BASE_URL}/1")
         assert response.status_code == 401
+
+
+class TestAssociateRoles:
+    """Role access of the associate endpoints."""
+
+    @pytest.mark.parametrize(
+        ("method", "url", "body"),
+        [
+            ("post", BASE_URL, {"name": "Carlos", "surnames": "Gomez"}),
+            ("get", f"{BASE_URL}/1", None),
+            ("patch", f"{BASE_URL}/1", {"name": "Juan Carlos"}),
+            ("delete", f"{BASE_URL}/1", None),
+        ],
+    )
+    def test_admin_cannot_manage_associates(self, admin_authorized_client, method, url, body):
+        kwargs = {"json": body} if body is not None else {}
+
+        response = getattr(admin_authorized_client, method)(url, **kwargs)
+
+        assert response.status_code == 403
+
+    def test_admin_lists_only_identity_and_telephones(self, admin_authorized_client):
+        response = admin_authorized_client.get(BASE_URL, params={"search": "Juan"})
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data
+        assert all(set(item) == {"id", "name", "surnames", "telephones"} for item in data)
+
+    def test_owner_list_keeps_car_count(self, authorized_client):
+        response = authorized_client.get(BASE_URL)
+
+        assert response.status_code == 200
+        assert all(set(item) == {"id", "name", "surnames", "telephones", "car_count"} for item in response.json())
+
+    @pytest.mark.parametrize("url", [BASE_URL, f"{BASE_URL}/1"])
+    def test_employee_has_no_access(self, employee_authorized_client, url):
+        response = employee_authorized_client.get(url)
+
+        assert response.status_code == 403

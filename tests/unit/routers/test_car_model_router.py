@@ -83,3 +83,25 @@ class TestCarModelRouter:
     def test_delete_unauthenticated(self, client):
         response = client.delete("/pegazzo/management/cars/models/1")
         assert response.status_code == 401
+
+
+class TestCarModelRoles:
+    """Role access of the car model catalog."""
+
+    def test_admin_can_create(self, admin_authorized_client):
+        response = admin_authorized_client.post("/pegazzo/management/cars/models", json=BASE_PAYLOAD)
+
+        assert response.status_code == 201
+        assert response.json()["abbreviation"] == "MZ2"
+
+    def test_admin_cannot_delete(self, admin_authorized_client):
+        model = _seed(admin_authorized_client)
+
+        response = admin_authorized_client.delete(f"/pegazzo/management/cars/models/{model.id}")
+
+        assert response.status_code == 403
+
+    def test_employee_cannot_create(self, employee_authorized_client):
+        response = employee_authorized_client.post("/pegazzo/management/cars/models", json=BASE_PAYLOAD)
+
+        assert response.status_code == 403
