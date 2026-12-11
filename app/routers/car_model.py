@@ -25,9 +25,9 @@ def list_car_models(
 def create_car_model(
     body: CarModelCreateSchema = Body(..., description="Car model catalog entry to create"),
     service: CarModelService = Depends(ServiceFactory.car_model_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER])),
+    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
 ) -> CarModelResponseSchema:
-    """Add a new (make, model, abbreviation) entry to the catalog.
+    """Add a new (make, model, abbreviation) entry to the catalog. Owner and admin.
 
     Returns 400 if the (make, model) pair already exists.
     """
@@ -40,7 +40,7 @@ def delete_car_model(
     service: CarModelService = Depends(ServiceFactory.car_model_service),
     _user: AuthUser = Depends(RequiresAuth([Role.OWNER])),
 ) -> None:
-    """Delete a catalog entry by id.
+    """Delete a catalog entry by id. Owner only.
 
     Returns 404 if the entry does not exist.
     """

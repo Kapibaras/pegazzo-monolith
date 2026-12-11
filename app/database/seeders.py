@@ -1,3 +1,5 @@
+from sqlalchemy import text
+
 from app.database.session import SessionLocal
 from app.enum.auth import Role as RoleEnum
 from app.models.car import Associate, OwnerAssociate
@@ -88,6 +90,9 @@ def seeders(db: SessionLocal):
             )
             db.add(user)
 
+    db.flush()
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT setval(pg_get_serial_sequence('associate', 'id'), (SELECT MAX(id) FROM associate))"))
     db.commit()
 
 
