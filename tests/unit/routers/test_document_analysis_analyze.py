@@ -780,7 +780,10 @@ class TestEntityLoader:
         cars.get_associate_by_id.assert_called_once_with(3)
 
     @pytest.mark.parametrize("entity_type", [AnalysisEntityType.GUARANTOR, AnalysisEntityType.ASSOCIATE])
-    def test_non_numeric_id_is_not_found(self, entity_type):
-        load, _ = self._loader()
+    @pytest.mark.parametrize("entity_id", ["abc", "\u00b2", "\u0661\u0662", "\uff17"])
+    def test_non_numeric_id_is_not_found(self, entity_type, entity_id):
+        load, (cars, _, guarantors) = self._loader()
 
-        assert load(entity_type, "abc") is None
+        assert load(entity_type, entity_id) is None
+        guarantors.get_by_id.assert_not_called()
+        cars.get_associate_by_id.assert_not_called()

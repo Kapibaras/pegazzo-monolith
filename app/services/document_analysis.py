@@ -165,7 +165,7 @@ def entity_loader(car_repository: Any, driver_repository: Any, guarantor_reposit
             return car_repository.get_by_id(entity_id)
         if entity_type is AnalysisEntityType.DRIVER:
             return driver_repository.get_by_id(entity_id)
-        if not entity_id.isdigit():
+        if not (entity_id.isascii() and entity_id.isdigit()):
             return None
         if entity_type is AnalysisEntityType.GUARANTOR:
             return guarantor_repository.get_by_id(int(entity_id))
