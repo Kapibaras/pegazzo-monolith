@@ -1,3 +1,5 @@
+from sqlalchemy.exc import IntegrityError
+
 from app.database.base import Base
 from app.errors.database import DBOperationError
 from app.models.car import Car, car_document_table
@@ -55,6 +57,10 @@ class DocumentRepository(DBRepository):
                 return document
             self.db.commit()
             self.db.refresh(document)
+        except IntegrityError:
+            if commit:
+                self.db.rollback()
+            raise
         except Exception as ex:
             if commit:
                 self.db.rollback()

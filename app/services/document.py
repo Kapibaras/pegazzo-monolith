@@ -1,9 +1,12 @@
 import uuid
 
+from sqlalchemy.exc import IntegrityError
+
 from app.config import UPLOADS
 from app.enum.crm import DocumentEntityType
 from app.enum.document import DocumentAnalysisStatus, DocumentCategory
 from app.errors.document import DocumentNotFoundException, EntityNotFoundException, InvalidContentTypeException
+from app.errors.upload import DocumentKeyInUseException
 from app.models.document import Document
 from app.repositories.document import DocumentRepository
 from app.schemas.document import (
@@ -51,7 +54,10 @@ class DocumentService:
             status=DocumentAnalysisStatus.NOT_ANALYZED.value,
             expiry_date=data.expiry_date,
         )
-        document = self.repository.create(document)
+        try:
+            document = self.repository.create(document)
+        except IntegrityError as ex:
+            raise DocumentKeyInUseException from ex
 
         self._link_document(document.id, data.entity_type, data.entity_id)
 

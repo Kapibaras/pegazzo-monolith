@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 import pytest
+from botocore.exceptions import EndpointConnectionError
 
 from app.config import UPLOADS
 from app.storage.r2 import StoredObject
@@ -473,6 +474,32 @@ class TestDocumentUploadLimits:
         assert response.json()["code"] == "document_key_in_use"
         stored_uploads.head_document.assert_not_called()
         stored_uploads.delete_document.assert_not_called()
+
+    def test_confirm_racing_another_confirmation_of_the_key_is_rejected(
+        self,
+        authorized_client,
+        stored_uploads,
+        monkeypatch,
+    ):
+        authorized_client.document_repo.documents[0].url = CAR_KEY
+        monkeypatch.setattr(authorized_client.document_repo, "exists_by_url", lambda _url: False)
+
+        response = authorized_client.post("/pegazzo/management/documents", json=_confirm_body())
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "document_key_in_use"
+        assert len(authorized_client.document_repo.documents) == 1
+        assert authorized_client.document_repo.links == []
+        stored_uploads.delete_document.assert_not_called()
+
+    def test_confirm_when_the_storage_is_unavailable(self, authorized_client, stored_uploads):
+        stored_uploads.head_document.side_effect = EndpointConnectionError(endpoint_url="https://r2")
+
+        response = authorized_client.post("/pegazzo/management/documents", json=_confirm_body())
+
+        assert response.status_code == 503
+        assert response.json()["code"] == "storage_unavailable"
+        assert len(authorized_client.document_repo.documents) == 1
 
     def test_confirm_of_a_used_key_for_another_entity_is_an_invalid_reference(self, authorized_client, stored_uploads):
         authorized_client.document_repo.documents[0].url = CAR_KEY

@@ -1,4 +1,4 @@
-from sqlalchemy import JSON, Column, DateTime, ForeignKey, Integer, Numeric, String, Uuid
+from sqlalchemy import JSON, Column, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint, Uuid
 from sqlalchemy.sql import func
 
 from app.database.base import Base
@@ -17,6 +17,7 @@ class Document(Base):
     """
 
     __tablename__ = "document"
+    __table_args__ = (UniqueConstraint("url", name="uq_document_url"),)
 
     id = Column(Integer, primary_key=True, nullable=False)
     type = Column(String(40), nullable=False)
