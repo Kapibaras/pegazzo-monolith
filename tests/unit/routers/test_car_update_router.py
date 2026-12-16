@@ -157,6 +157,44 @@ class TestUpdateCar:
         assert response.status_code == 400
         assert response.json()["code"] == "invalid_upload_reference"
 
+    @pytest.mark.usefixtures("stored_uploads")
+    @pytest.mark.parametrize(
+        ("current", "field", "slot"),
+        [
+            ("agency_image", "photos", "car_agency_image"),
+            ("photos", "agencyImage", "car_photo"),
+        ],
+    )
+    def test_update_rejects_an_image_of_the_car_moved_to_another_slot(
+        self,
+        authorized_client,
+        created_car,
+        current,
+        field,
+        slot,
+    ):
+        url = f"{IMAGES_PUBLIC_URL}/{slot}/{created_car}/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.jpg"
+        car = authorized_client.car_repo.get_by_id(created_car)
+        setattr(car, current, [url] if current == "photos" else url)
+
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={field: [url] if field == "photos" else url})
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "invalid_upload_reference"
+
+    def test_update_checks_the_other_fields_before_the_storage(self, authorized_client, created_car, stored_uploads):
+        photo = f"{IMAGES_PUBLIC_URL}/car_photo/{created_car}/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.jpg"
+
+        response = authorized_client.patch(
+            f"{ENDPOINT}/{created_car}",
+            json={"isFinancedLiquidated": False, "photos": [photo]},
+        )
+
+        assert response.status_code == 400
+        assert "financing" in response.json()["detail"].lower()
+        stored_uploads.head_image.assert_not_called()
+        stored_uploads.delete_image.assert_not_called()
+
     def test_update_keeps_images_the_car_already_has(self, authorized_client, created_car):
         car = authorized_client.car_repo.get_by_id(created_car)
         car.photos = ["https://legacy.example/transferred.jpg"]

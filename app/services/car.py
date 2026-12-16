@@ -265,16 +265,15 @@ class CarService:
         # exclude_unset keeps explicit nulls, which clear the nullable fields (the schema rejects the rest).
         changes = data.model_dump(exclude_unset=True, exclude={"associate_id"})
 
-        current_images = [car.agency_image, *(car.photos or [])]
-        verify_new_images([changes.get("agency_image")], current_images, ImageEntityType.CAR_AGENCY_IMAGE, car.id)
-        verify_new_images(changes.get("photos") or [], current_images, ImageEntityType.CAR_PHOTO, car.id)
-
         # Validate the financing fields against the resulting state, not only the ones sent.
         resulting = {f: changes.get(f, getattr(car, f)) for f in _FINANCING_FIELDS}
         if resulting["is_financed_liquidated"] is False:
             missing = [f for f in _FINANCING_FIELDS[1:] if resulting[f] is None]
             if missing:
                 raise CarFinancingDataRequiredException(missing)
+
+        verify_new_images([changes.get("agency_image")], [car.agency_image], ImageEntityType.CAR_AGENCY_IMAGE, car.id)
+        verify_new_images(changes.get("photos") or [], car.photos or [], ImageEntityType.CAR_PHOTO, car.id)
 
         if resulting["is_financed_liquidated"]:
             changes["financing_contract_number"] = None
