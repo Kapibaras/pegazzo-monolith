@@ -3,7 +3,7 @@ from unittest.mock import PropertyMock, patch
 
 import pytest
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import NameObject, NumberObject
+from pypdf.generic import IndirectObject, NameObject, NumberObject
 
 from app.config import UPLOADS
 from app.config.constants import ExtractionConfig
@@ -11,6 +11,11 @@ from app.documents.extraction.base import ExtractionFile
 from app.documents.extraction.errors import ExtractionError, InputTooLargeError
 from app.documents.extraction.pages import page_strategy, prepare_file, prepare_files, select_pages
 from app.documents.registry import DEFAULT_MAX_PAGES, get_all_specs
+
+
+class _CountReference(IndirectObject):
+    def get_object(self):
+        return NumberObject(5000)
 
 
 class TestPageStrategyPerType:
@@ -132,6 +137,18 @@ class TestPrepareFile:
             pytest.raises(InputTooLargeError, match="5000 pages"),
         ):
             prepare_file(ExtractionFile(data, "application/pdf"), {"first": 3}, max_pages=5)
+        pages.assert_not_called()
+
+    def test_declared_count_behind_a_reference_is_resolved(self, pdf_factory):
+        reader = PdfReader(BytesIO(pdf_factory(2)))
+        reader.trailer["/Root"]["/Pages"][NameObject("/Count")] = _CountReference(1, 0, reader)
+
+        with (
+            patch("app.documents.extraction.pages.PdfReader", return_value=reader),
+            patch.object(PdfReader, "pages", new_callable=PropertyMock) as pages,
+            pytest.raises(InputTooLargeError, match="5000 pages"),
+        ):
+            prepare_file(ExtractionFile(b"%PDF", "application/pdf"), {"first": 3}, max_pages=5)
         pages.assert_not_called()
 
     def test_understated_count_is_checked_against_the_real_pages(self, pdf_factory):

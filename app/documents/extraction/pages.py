@@ -47,6 +47,8 @@ def select_pages(total: int, strategy: Any) -> list[int]:
 
 def _page_count(reader: PdfReader, max_pages: int) -> int:
     declared = reader.trailer["/Root"]["/Pages"].get("/Count")
+    if declared is not None:
+        declared = declared.get_object()
     if isinstance(declared, int) and declared > max_pages:
         return declared
     return len(reader.pages)
