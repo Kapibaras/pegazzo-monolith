@@ -9,6 +9,7 @@ from app.config.constants import ExtractionConfig
 from app.documents.extraction.base import DocumentExtractor, ExtractionFile, ExtractionOptions, ExtractionResult
 from app.documents.extraction.errors import ExtractionError, ProviderUnavailableError
 from app.documents.extraction.gemini import estimate_cost
+from app.documents.extraction.pages import prepare_files
 
 _semaphores: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
 
@@ -77,6 +78,11 @@ async def extract_with_retries(
             duration_ms=int((clock() - started) * 1000),
         )
 
+    try:
+        prepared = tuple(await asyncio.to_thread(prepare_files, files, declared_type))
+    except ExtractionError as ex:
+        return finish(None, ex)
+
     while attempts < ExtractionConfig.MAX_ATTEMPTS and remaining() >= minimum:
         try:
             await asyncio.wait_for(semaphore.acquire(), timeout=remaining() - minimum)
@@ -84,7 +90,12 @@ async def extract_with_retries(
             error = error or ProviderUnavailableError("Too many analyses in progress")
             break
         attempts += 1
-        options = ExtractionOptions(analysis_id=analysis_id, attempt=attempts, timeout_seconds=min(timeout, remaining()))
+        options = ExtractionOptions(
+            analysis_id=analysis_id,
+            attempt=attempts,
+            timeout_seconds=min(timeout, remaining()),
+            prepared=prepared,
+        )
         try:
             result = await extractor.extract(files, declared_type, options)
         except ProviderUnavailableError as ex:

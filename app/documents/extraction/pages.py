@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
 
@@ -6,21 +5,11 @@ from pypdf import PdfReader, PdfWriter
 
 from app.config import AI
 from app.config.constants import ExtractionConfig
-from app.documents.extraction.base import ExtractionFile
+from app.documents.extraction.base import ExtractionFile, PreparedFile
 from app.documents.extraction.errors import ExtractionError, InputTooLargeError
 from app.documents.registry import get_doc_type_spec
 
 PDF_MIME_TYPE = "application/pdf"
-
-
-@dataclass(frozen=True)
-class PreparedFile:
-    """A file ready to be sent. ``pages`` are the 0-based pages kept (``None`` = image or whole PDF)."""
-
-    data: bytes
-    mime_type: str
-    pages: list[int] | None
-    pages_sent: int
 
 
 def page_strategy(doc_type: str) -> Any:

@@ -1,10 +1,12 @@
 import asyncio
 from dataclasses import replace
+from unittest.mock import patch
 
 import pytest
 
 from app.documents.extraction.base import ExtractionFile, ExtractionResult
 from app.documents.extraction.errors import ExtractionError, ProviderErrorClass, ProviderUnavailableError
+from app.documents.extraction.pages import prepare_files
 from app.documents.extraction.retry import extract_with_retries, provider_semaphore
 from app.enum.document import ExpirySource
 
@@ -79,6 +81,29 @@ def _run(clock, steps, *, budget=55, timeout=30, semaphore=None):
         )
 
     return asyncio.run(go()), extractor
+
+
+class TestPreparation:
+    """Files are prepared once for every attempt, inside the budget."""
+
+    def test_files_are_prepared_once_for_every_attempt(self):
+        with patch("app.documents.extraction.retry.prepare_files", side_effect=prepare_files) as prepare:
+            run, extractor = _run(Clock(), [(1, _unavailable()), (1, _unavailable()), (10, RESULT)])
+
+        assert run.result is RESULT
+        prepare.assert_called_once()
+        assert len({id(o.prepared) for o in extractor.options}) == 1
+        assert extractor.options[0].prepared[0].data == FILES[0].data
+
+    def test_unreadable_files_are_rejected_without_calling_the_provider(self):
+        unreadable = ExtractionError("The PDF cannot be read")
+
+        with patch("app.documents.extraction.retry.prepare_files", side_effect=unreadable):
+            run, extractor = _run(Clock(), [])
+
+        assert run.error is unreadable
+        assert run.attempts == 0
+        assert extractor.options == []
 
 
 class TestSuccess:

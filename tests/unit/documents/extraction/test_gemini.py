@@ -12,7 +12,7 @@ from google.genai import types
 
 from app.config import AI
 from app.documents.extraction import get_document_extractor
-from app.documents.extraction.base import ExtractionFile, ExtractionOptions
+from app.documents.extraction.base import ExtractionFile, ExtractionOptions, PreparedFile
 from app.documents.extraction.errors import ExtractionError, ProviderErrorClass, ProviderUnavailableError
 from app.documents.extraction.gemini import GeminiExtractor, build_response_schema, estimate_cost, parse_output
 from app.enum.document import ExpirySource
@@ -254,6 +254,21 @@ class TestResponseErrors:
 
         assert exc_info.value.error_class is ProviderErrorClass.CONTENT_BLOCKED
         assert exc_info.value.provider_reason == finish.name
+
+    def test_prepared_files_are_sent_as_they_are(self, extractor, genai_client, response_factory, jpeg):
+        genai_client.aio.models.generate_content.return_value = response_factory(INE_OUTPUT)
+        prepared = (PreparedFile(data=jpeg, mime_type="image/jpeg", pages=None, pages_sent=1),)
+
+        with patch("app.documents.extraction.gemini.prepare_files") as prepare:
+            result = _extract(
+                extractor,
+                [ExtractionFile(b"ignored", "image/jpeg")],
+                options=ExtractionOptions(prepared=prepared),
+            )
+
+        prepare.assert_not_called()
+        assert result.pages_sent == 1
+        assert _call_kwargs(genai_client)["contents"][1].inline_data.data == jpeg
 
     def test_other_finish_reason_without_output_is_retryable(self, extractor, genai_client, response_factory, jpeg):
         genai_client.aio.models.generate_content.return_value = response_factory("", finish=types.FinishReason.OTHER)

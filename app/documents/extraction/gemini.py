@@ -228,7 +228,7 @@ class GeminiExtractor:
             msg = "No files to extract"
             raise ExtractionError(msg)
         extraction_spec(declared_type)
-        prepared = await asyncio.to_thread(prepare_files, files, declared_type)
+        prepared = list(options.prepared or await asyncio.to_thread(prepare_files, files, declared_type))
         pages_sent = sum(p.pages_sent for p in prepared)
         log = CallLog(options, declared_type, self.model, len(prepared), pages_sent)
 
