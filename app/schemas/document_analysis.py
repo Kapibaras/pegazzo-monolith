@@ -93,8 +93,8 @@ class AnalysisRejectedSchema(BaseModel):
     reason: str = Field(
         ...,
         description=(
-            "wrong_document, missing_key_fields, validation_failed, unreadable, document_not_processable "
-            "or a quality reason (low_resolution, blurry, too_dark, too_bright)"
+            "wrong_document, missing_key_fields, validation_failed, cross_check_conflict, unreadable, "
+            "document_not_processable or a quality reason (low_resolution, blurry, too_dark, too_bright)"
         ),
     )
     fields: list[str] = Field(..., description="Fields that are missing or failed")
@@ -102,11 +102,19 @@ class AnalysisRejectedSchema(BaseModel):
 
 
 class AnalysisUnavailableSchema(BaseModel):
-    """The analysis could not be completed; the same analysis can be retried."""
+    """The analysis could not be completed."""
 
     detail: str
-    code: str = Field(
-        ...,
-        description="provider_unavailable, ai_service_unavailable, extraction_failed or analysis_attempts_exceeded",
-    )
+    code: str = Field(..., description="provider_unavailable, ai_service_unavailable or extraction_failed")
     manual_entry_allowed: bool = Field(..., description="Only an owner")
+
+
+class AnalysisConflictSchema(BaseModel):
+    """The analysis cannot be run now."""
+
+    detail: str
+    code: str = Field(..., description="analysis_consumed, analysis_in_progress or analysis_attempts_exceeded")
+    manual_entry_allowed: bool | None = Field(
+        default=None,
+        description="Only in analysis_attempts_exceeded: true only for an owner",
+    )

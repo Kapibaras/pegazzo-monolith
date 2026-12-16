@@ -23,6 +23,7 @@ from app.enum.document import AnalysisEntityType, AnalysisStatus, ExpirySource
 from app.main import app
 from app.models.car import Car
 from app.models.document_analysis import DocumentAnalysis
+from app.schemas.document_analysis import AnalysisConflictSchema
 from app.services.document_analysis import entity_loader
 from app.storage.r2 import DownloadedDocument, StoredObject
 
@@ -914,6 +915,26 @@ class TestRetriesEndToEnd:
             (AnalysisStatus.FAILED.value, 0),
             (AnalysisStatus.FAILED.value, 0),
         ]
+
+
+class TestContract:
+    """The published contract matches the bodies the endpoint returns."""
+
+    def test_responses_are_documented(self, client):
+        responses = client.get("/openapi.json").json()["paths"][URL]["post"]["responses"]
+        schemas = client.get("/openapi.json").json()["components"]["schemas"]
+
+        assert {"200", "400", "403", "404", "409", "422", "500", "503"} <= set(responses)
+        assert responses["409"]["content"]["application/json"]["schema"]["$ref"].endswith("AnalysisConflictSchema")
+        assert "manual_entry_allowed" not in schemas["AnalysisConflictSchema"].get("required", [])
+        assert "cross_check_conflict" in schemas["AnalysisRejectedSchema"]["properties"]["reason"]["description"]
+
+    def test_conflict_bodies_match_the_schema(self, authorized_client):
+        analysis = _analysis(authorized_client, status=AnalysisStatus.CONSUMED.value)
+
+        body = authorized_client.post(URL, json=_body(analysis)).json()
+
+        assert AnalysisConflictSchema.model_validate(body).code == "analysis_consumed"
 
 
 @pytest.mark.usefixtures("storage")

@@ -5,6 +5,7 @@ from app.auth import AuthUser, RequiresAuth
 from app.dependencies import ServiceFactory
 from app.enum.auth import Role
 from app.schemas.document_analysis import (
+    AnalysisConflictSchema,
     AnalysisRejectedSchema,
     AnalysisResultSchema,
     AnalysisUnavailableSchema,
@@ -65,7 +66,7 @@ def request_analysis_upload_url(
         403: {"description": "Only owners and administrators can analyze documents."},
         404: {"description": "`analysis_not_found` (unknown, expired or of another user) or `entity_not_found`."},
         409: {
-            "model": AnalysisUnavailableSchema,
+            "model": AnalysisConflictSchema,
             "description": (
                 "`analysis_consumed` (already saved in a section), `analysis_in_progress` (being analyzed: wait a "
                 "few seconds and call again, do not upload again) or `analysis_attempts_exceeded` (too many failed "
@@ -74,13 +75,20 @@ def request_analysis_upload_url(
         },
         422: {
             "model": AnalysisRejectedSchema,
-            "description": "The document is not acceptable; no prefill. Upload another file (new `analysis_id`).",
+            "description": (
+                "`analysis_rejected`: the document is not acceptable; no prefill. Upload another file (new "
+                "`analysis_id`), except for `cross_check_conflict`, which is validated again when `entity_id` or "
+                "`related_analysis_ids` change. An invalid request body also returns `422`, with only `detail`."
+            ),
         },
+        500: {"description": "Unexpected error, with only `detail`. The analysis can be analyzed again."},
         503: {
             "model": AnalysisUnavailableSchema,
             "description": (
-                "`provider_unavailable` (retry the same `analysis_id` later), `ai_service_unavailable` or "
-                "`extraction_failed`. The analysis is marked failed and can be analyzed again."
+                "`provider_unavailable` (retry the same `analysis_id` later), `ai_service_unavailable` (service "
+                "configuration, billing or quota; does not spend a run) or `extraction_failed`. The analysis is "
+                "marked failed; it can be analyzed again until its runs are spent, then the next call returns "
+                "`409 analysis_attempts_exceeded`."
             ),
         },
     },

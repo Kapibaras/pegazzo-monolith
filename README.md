@@ -191,6 +191,8 @@ Document analysis calls Gemini **synchronously inside the API request** (no Cele
 > [!IMPORTANT]
 > `GOOGLE_API_KEY` lives **only on the backend API service**. Do not add it to the Celery worker or beat, never log it, and never return it in `/health` or error responses.
 
+`AI_RETRY_BUDGET_SECONDS` plus the R2 read timeout (`StorageConfig.READ_TIMEOUT_SECONDS`, 30 s) must stay below the stale claim time (`AnalysisConfig.CLAIM_STALE_SECONDS`, 120 s), so a slow run is never taken over by another request; the API refuses to boot otherwise.
+
 Timeout chain that must hold: `GEMINI_TIMEOUT_SECONDS` <= `AI_RETRY_BUDGET_SECONDS` < proxy timeout (Traefik/Dokploy and the dashboard server route, manual check in PGZ-167). With the defaults the worst case of one request is about 57 s; staging and production set these variables explicitly, so new defaults apply only after the Dokploy values change.
 
 ---
@@ -276,16 +278,21 @@ Rules enforced by the promotion: analyzable types need `status = analyzed`; evid
 
 1. Preconditions: the analysis exists and belongs to the caller, the declared type matches the upload and has extraction fields, the type is allowed for `entity_type`, and every file is in the temporary area with its declared content type and size (`head_document`).
 2. State: `analyzed` / `rejected` → the stored response (same status and body) without calling the provider; `consumed` → `409`; `analyzing` → `409 analysis_in_progress` (a claim older than 2 min is stale and claimed again); `failed` after `AI_MAX_ANALYSIS_RUNS` runs → `409 analysis_attempts_exceeded`.
-3. Claim: an atomic conditional update sets `analyzing`, `analysis_started_at` and `attempts + 1` and **commits**, so no lock is held during the provider call and two requests never pay twice.
+   A stored `analyzed` result, or a `cross_check_conflict` rejection, is **validated again without the provider** when the request brings another `entity_type`, `entity_id` or `related_analysis_ids` (the context is stored in `result.context`); every other rejection is about the document itself and stays final.
+3. Claim: an atomic conditional update sets `analyzing`, `analysis_started_at` and `attempts + 1` and **commits**, so no lock is held during the provider call and two requests never pay twice. It only claims while `attempts < AI_MAX_ANALYSIS_RUNS`; a CHECK constraint keeps `analysis_started_at` set while `analyzing`.
 4. Download (`download_document`): the `etag` of each read is stored in `files[i].etag` (the promotion copies only that version).
 5. Quality gate (`QualityGate`, pass-through until PGZ-165): its first reason rejects the file (`422`).
-6. Extraction with `extract_with_retries` on the event loop (`anyio.from_thread.run`; the router stays sync).
+6. Extraction with `extract_with_retries`. The endpoint is `async`: steps 1–5 and 7–8 run in worker threads, the database connection goes back to the pool before the provider call, and the extraction is awaited on the event loop.
 7. Level 1 + level 2 validation with the context; the insurer catalog comes from the insurance table.
-8. Persist and respond. `manual_entry_allowed` is computed for the caller on every response, never stored.
+8. Persist and respond. The outcome is stored only while this request still owns the claim (same `analysis_started_at`); otherwise the newer state is returned. An unexpected error gives the claim back (`uploaded`, run refunded). `manual_entry_allowed` is computed for the caller on every response, never stored.
 
 ### Retries and budget
 
-Each attempt waits at most `min(GEMINI_TIMEOUT_SECONDS, remaining budget)`; no attempt starts with less than 10 s left (the provider minimum deadline); at most 3 attempts; waits of 1 s and 2 s, or the provider `retry_after` when it fits. Only transient errors are retried. Tokens, cost and duration are the sum of every attempt of the run.
+The files are prepared (PDF pages selected) once per run. Each attempt waits at most `min(GEMINI_TIMEOUT_SECONDS, remaining budget)`; no attempt starts with less than 10 s left (the provider minimum deadline); at most 3 attempts; waits of 1 s and 2 s, or the provider `retry_after` when it fits. Only transient errors (including malformed output and a finish reason `OTHER` without output) are retried.
+
+A run is charged (`attempts`) only when the provider was really called and the failure was not ours: a run that never reached the provider (storage, database, no free slot) or that failed for `quota_or_billing` / `configuration` gives its run back; the analysis stays `failed`, so an owner can still type the data.
+
+**Circuit breaker** (`app/documents/extraction/breaker.py`): a `quota_or_billing` or `configuration` failure opens a breaker in Redis (`CELERY_BROKER_URL`, key `pegazzo:ai_provider:breaker`) for `ExtractionConfig.BREAKER_OPEN_SECONDS` (300 s). While it is open every process answers `503 ai_service_unavailable` without calling the provider and without charging a run; when the key expires the next call tries the provider again. If Redis cannot be reached the breaker stays closed (calls go on).
 
 | Case | Wait for the user |
 |---|---|
@@ -300,8 +307,9 @@ Each attempt waits at most `min(GEMINI_TIMEOUT_SECONDS, remaining budget)`; no a
 |---|---|---|
 | `200` | Acceptable document | `analysis_id`, `declared_type`, `detected_type`, `fields`, `prefill`, `warnings` (each with `form_fields`), `expiry_date` |
 | `422` | Not acceptable (no prefill) | `detail`, `code: analysis_rejected`, `reason`, `fields`, `manual_entry_allowed` |
-| `503` | Could not be completed (the same id can be retried) | `detail`, `code`, `manual_entry_allowed` |
+| `503` | Could not be completed (the same id can be retried until its runs are spent) | `detail`, `code`, `manual_entry_allowed` |
 | `409` | `analysis_consumed`, `analysis_in_progress`, `analysis_attempts_exceeded` (+ `manual_entry_allowed`) | `detail`, `code` |
+| `500` | Unexpected error (the claim is given back) | `detail` |
 | `400` | `declared_type_mismatch`, `document_type_not_analyzable`, `document_type_not_allowed`, `analysis_file_missing`, `analysis_file_invalid` | `detail`, `code` |
 | `404` | `analysis_not_found`, `entity_not_found` | `detail`, `code` |
 
@@ -312,6 +320,7 @@ Each attempt waits at most `min(GEMINI_TIMEOUT_SECONDS, remaining budget)`; no a
 | `transient` | `failed` | `503 provider_unavailable` | info |
 | `quota_or_billing` | `failed` | `503 ai_service_unavailable` | error log with `alert: ai_provider_quota_or_billing` |
 | `configuration` | `failed` | `503 ai_service_unavailable` | error log with `alert: ai_provider_configuration` |
+| `circuit_open` | `failed` | `503 ai_service_unavailable` | breaker opened by one of the two above (no provider call) |
 | `output_limit` | `failed` | `503 extraction_failed` | error log with `alert: ai_provider_output_limit` |
 | `input` | `rejected` | `422 unreadable` | info |
 | `content_blocked` | `rejected` | `422 document_not_processable` | warning log with the block reason |
@@ -320,7 +329,9 @@ Level-2 rejections (`wrong_document`, `missing_key_fields`, `validation_failed`,
 
 ### Persistence
 
-`status`, `reason`, `detected_type`, `extracted_fields` (level-2 `fields`), `prefill` (form prefill plus `expiry_date`; `null` for a rejected document), `model_version`, `input_tokens`, `output_tokens`, `estimated_cost`, `duration_ms`, `analyzed_at`, `analysis_started_at`, `attempts` (runs) and `result` (the response body without `manual_entry_allowed`, `unreadable_fields` and the level-1 `to_dict()`). Raw model output and file contents are never stored.
+`status`, `reason`, `detected_type`, `extracted_fields` (level-2 `fields`), `prefill` (form prefill plus `expiry_date`; `null` for a rejected document), `model_version`, `analyzed_at`, `analysis_started_at`, `attempts` (runs) and `result` (the response body without `manual_entry_allowed`, `unreadable_fields`, `expiry_source`, the level-1 `to_dict()` and the `context` it was validated for). Raw model output and file contents are never stored.
+
+Cost: `input_tokens`, `output_tokens` and `estimated_cost` are the **total of every provider call of every run** (each call is billed); `duration_ms` and `model_version` are the last run's. `provider_calls` keeps one entry per call: `run`, `attempt`, `at`, `duration_ms`, `outcome` (`ok`, `transient`, `timeout`, `connection`, `malformed_output`, `quota_or_billing`, `configuration`, `content_blocked`, `output_limit`, `input`), `http_status`, `provider_status`, `provider_reason`, tokens and `estimated_cost` (`null` when no response came back: timeout or connection) and `model_version`. `document` has no cost columns: the totals stay in `document_analysis`, which is kept once consumed and linked by `document.analysis_id`.
 
 ### Logging
 
