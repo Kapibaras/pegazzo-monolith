@@ -16,7 +16,7 @@ from app.config import AI
 from app.config.constants import ExtractionConfig
 from app.documents.extraction.base import ExtractionFile, ExtractionOptions, ExtractionResult
 from app.documents.extraction.classifier import classify_api_error, is_content_block
-from app.documents.extraction.errors import ExtractionError, ProviderErrorClass, ProviderUnavailableError
+from app.documents.extraction.errors import CallOutcome, ExtractionError, ProviderErrorClass, ProviderUnavailableError
 from app.documents.extraction.pages import prepare_files
 from app.documents.extraction.prompt import UNKNOWN_TYPE, build_prompt, extraction_spec, taxonomy
 from app.enum.document import ExpirySource
@@ -91,10 +91,10 @@ def parse_output(text: str, declared_type: str) -> ParsedOutput:
         data = json.loads(text)
     except (TypeError, ValueError) as ex:
         msg = "The provider returned invalid JSON"
-        raise ProviderUnavailableError(msg) from ex
+        raise ProviderUnavailableError(msg, call_outcome=CallOutcome.MALFORMED_OUTPUT) from ex
     if not isinstance(data, dict):
         msg = "The provider did not return a JSON object"
-        raise ProviderUnavailableError(msg)
+        raise ProviderUnavailableError(msg, call_outcome=CallOutcome.MALFORMED_OUTPUT)
 
     raw_fields = data.get("fields")
     raw_fields = raw_fields if isinstance(raw_fields, dict) else {}
@@ -185,13 +185,13 @@ class GeminiExtractor:
             raise _map_api_error(ex) from ex
         except (TimeoutError, httpx.TimeoutException) as ex:
             msg = "Provider timeout"
-            raise ProviderUnavailableError(msg) from ex
+            raise ProviderUnavailableError(msg, call_outcome=CallOutcome.TIMEOUT) from ex
         except INVALID_RESPONSE_ERRORS as ex:
             msg = "Invalid response from provider"
-            raise ProviderUnavailableError(msg) from ex
+            raise ProviderUnavailableError(msg, call_outcome=CallOutcome.MALFORMED_OUTPUT) from ex
         except httpx.RequestError as ex:
             msg = "Provider connection error"
-            raise ProviderUnavailableError(msg) from ex
+            raise ProviderUnavailableError(msg, call_outcome=CallOutcome.CONNECTION) from ex
         except ValueError as ex:
             msg = "Provider request could not be built"
             raise ExtractionError(msg, error_class=ProviderErrorClass.CONFIGURATION) from ex
@@ -206,7 +206,7 @@ class GeminiExtractor:
         candidates = getattr(response, "candidates", None) or []
         if not candidates:
             msg = "The provider returned no candidates"
-            raise ProviderUnavailableError(msg)
+            raise ProviderUnavailableError(msg, call_outcome=CallOutcome.MALFORMED_OUTPUT)
         finish = _enum_name(getattr(candidates[0], "finish_reason", None))
         if finish == "MAX_TOKENS":
             msg = "The provider output was truncated"

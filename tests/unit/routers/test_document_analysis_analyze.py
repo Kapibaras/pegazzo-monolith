@@ -1,5 +1,6 @@
 import json
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -390,6 +391,23 @@ class TestUnavailable:
         authorized_client.post(URL, json=_body(analysis))
 
         assert authorized_client.document_analysis_repo.analyses[analysis.id].attempts == 1
+
+    def test_usage_adds_up_over_runs(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        call = {"attempt": 1, "outcome": "transient", "input_tokens": 10}
+        failed = replace(_run(error=ProviderUnavailableError("down", 503)), calls=[call])
+        ok = replace(_run(_extraction(CIRCULATION_CARD, "circulation_card")), calls=[{**call, "outcome": "ok"}])
+        provider["runs"].extend([failed, ok])
+
+        authorized_client.post(URL, json=_body(analysis))
+        authorized_client.post(URL, json=_body(analysis))
+
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert stored.input_tokens == 4000
+        assert stored.output_tokens == 1000
+        assert float(stored.estimated_cost) == pytest.approx(0.0068)
+        assert stored.duration_ms == 9000
+        assert [(c["run"], c["outcome"]) for c in stored.provider_calls] == [(1, "transient"), (2, "ok")]
 
     def test_provider_down_admin(self, admin_authorized_client, provider):
         analysis = _analysis(admin_authorized_client, owner="adminuser")

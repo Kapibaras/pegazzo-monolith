@@ -1,4 +1,4 @@
-"""document_analysis: analysis claim, stored result and run count - PGZ-124
+"""document_analysis: analysis claim, stored result, run count and provider calls - PGZ-124
 
 Revision ID: f2c8d4a6b1e3
 Revises: f2c6a9d4e8b1
@@ -21,6 +21,7 @@ def upgrade() -> None:
     op.add_column('document_analysis', sa.Column('analysis_started_at', sa.DateTime(timezone=True), nullable=True))
     op.add_column('document_analysis', sa.Column('result', sa.JSON(), nullable=True))
     op.add_column('document_analysis', sa.Column('attempts', sa.Integer(), server_default='0', nullable=False))
+    op.add_column('document_analysis', sa.Column('provider_calls', sa.JSON(), nullable=True))
     op.create_check_constraint(
         'ck_document_analysis_analyzing_started_at',
         'document_analysis',
@@ -31,6 +32,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Drop the synchronous analysis columns."""
     op.drop_constraint('ck_document_analysis_analyzing_started_at', 'document_analysis', type_='check')
+    op.drop_column('document_analysis', 'provider_calls')
     op.drop_column('document_analysis', 'attempts')
     op.drop_column('document_analysis', 'result')
     op.drop_column('document_analysis', 'analysis_started_at')

@@ -2,12 +2,14 @@ import asyncio
 import time
 import weakref
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
 
 from app.config import AI
 from app.config.constants import ExtractionConfig
 from app.documents.extraction.base import DocumentExtractor, ExtractionFile, ExtractionOptions, ExtractionResult
-from app.documents.extraction.errors import ExtractionError, ProviderUnavailableError
+from app.documents.extraction.errors import CallOutcome, ExtractionError, ProviderUnavailableError
 from app.documents.extraction.gemini import estimate_cost
 from app.documents.extraction.pages import prepare_files
 
@@ -25,6 +27,51 @@ class ExtractionRun:
     output_tokens: int
     estimated_cost: float
     duration_ms: int
+    calls: list[dict[str, Any]] = field(default_factory=list)
+
+
+UNKNOWN_USAGE_OUTCOMES = frozenset({CallOutcome.TIMEOUT, CallOutcome.CONNECTION})
+
+
+def call_record(
+    attempt: int,
+    at: datetime,
+    duration_ms: int,
+    result: ExtractionResult | None,
+    error: Exception | None,
+) -> dict[str, Any]:
+    """Return what one provider call cost and how it ended; tokens are ``None`` when no response came back."""
+    if result is not None:
+        return {
+            "attempt": attempt,
+            "at": at.isoformat(),
+            "duration_ms": duration_ms,
+            "outcome": CallOutcome.OK.value,
+            "http_status": None,
+            "provider_status": None,
+            "provider_reason": None,
+            "input_tokens": result.input_tokens,
+            "output_tokens": result.output_tokens,
+            "estimated_cost": result.estimated_cost,
+            "model_version": result.model_version,
+        }
+    outcome = getattr(error, "call_outcome", None) or str(getattr(error, "error_class", "transient"))
+    known = outcome not in UNKNOWN_USAGE_OUTCOMES
+    input_tokens = getattr(error, "input_tokens", 0) if known else None
+    output_tokens = getattr(error, "output_tokens", 0) if known else None
+    return {
+        "attempt": attempt,
+        "at": at.isoformat(),
+        "duration_ms": duration_ms,
+        "outcome": str(outcome),
+        "http_status": getattr(error, "status_code", None),
+        "provider_status": getattr(error, "provider_status", None),
+        "provider_reason": getattr(error, "provider_reason", None),
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "estimated_cost": estimate_cost(input_tokens, output_tokens) if known else None,
+        "model_version": None,
+    }
 
 
 def provider_semaphore() -> asyncio.Semaphore:
@@ -63,6 +110,7 @@ async def extract_with_retries(
     input_tokens = output_tokens = 0
     cost = 0.0
     error: Exception | None = None
+    calls: list[dict[str, Any]] = []
 
     def remaining() -> float:
         return budget - (clock() - started)
@@ -76,6 +124,7 @@ async def extract_with_retries(
             output_tokens=output_tokens,
             estimated_cost=round(cost, 6),
             duration_ms=int((clock() - started) * 1000),
+            calls=calls,
         )
 
     try:
@@ -96,16 +145,21 @@ async def extract_with_retries(
             timeout_seconds=min(timeout, remaining()),
             prepared=prepared,
         )
+        call_at = datetime.now(UTC)
+        call_started = clock()
         try:
             result = await extractor.extract(files, declared_type, options)
         except ProviderUnavailableError as ex:
             error = ex
+            calls.append(call_record(attempts, call_at, int((clock() - call_started) * 1000), None, ex))
         except ExtractionError as ex:
+            calls.append(call_record(attempts, call_at, int((clock() - call_started) * 1000), None, ex))
             input_tokens += ex.input_tokens
             output_tokens += ex.output_tokens
             cost += estimate_cost(ex.input_tokens, ex.output_tokens)
             return finish(None, ex)
         else:
+            calls.append(call_record(attempts, call_at, int((clock() - call_started) * 1000), result, None))
             input_tokens += result.input_tokens
             output_tokens += result.output_tokens
             cost += result.estimated_cost

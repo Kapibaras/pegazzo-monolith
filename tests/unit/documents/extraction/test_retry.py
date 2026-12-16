@@ -5,7 +5,12 @@ from unittest.mock import patch
 import pytest
 
 from app.documents.extraction.base import ExtractionFile, ExtractionResult
-from app.documents.extraction.errors import ExtractionError, ProviderErrorClass, ProviderUnavailableError
+from app.documents.extraction.errors import (
+    CallOutcome,
+    ExtractionError,
+    ProviderErrorClass,
+    ProviderUnavailableError,
+)
 from app.documents.extraction.pages import prepare_files
 from app.documents.extraction.retry import extract_with_retries, provider_semaphore
 from app.enum.document import ExpirySource
@@ -104,6 +109,44 @@ class TestPreparation:
         assert run.error is unreadable
         assert run.attempts == 0
         assert extractor.options == []
+
+
+class TestProviderCalls:
+    """Every provider call is recorded with how it ended and what it cost."""
+
+    def test_each_attempt_is_recorded(self):
+        timeout = ProviderUnavailableError("Provider timeout", call_outcome=CallOutcome.TIMEOUT)
+
+        run, _ = _run(Clock(), [(30, timeout), (2, _unavailable(tokens=100)), (10, RESULT)], budget=60)
+
+        first, second, third = run.calls
+        assert [c["attempt"] for c in run.calls] == [1, 2, 3]
+        assert first["outcome"] == "timeout"
+        assert (first["input_tokens"], first["output_tokens"], first["estimated_cost"]) == (None, None, None)
+        assert first["duration_ms"] == 30_000
+        assert second["outcome"] == "transient"
+        assert second["http_status"] == 503
+        assert second["input_tokens"] == 100
+        assert third["outcome"] == "ok"
+        assert (third["input_tokens"], third["output_tokens"]) == (2000, 500)
+        assert third["model_version"] == "gemini-test"
+
+    def test_a_final_error_is_recorded_with_its_class(self):
+        blocked = ExtractionError("blocked", error_class=ProviderErrorClass.CONTENT_BLOCKED, provider_reason="SPII")
+
+        run, _ = _run(Clock(), [(5, blocked)])
+
+        [call] = run.calls
+        assert call["outcome"] == "content_blocked"
+        assert call["provider_reason"] == "SPII"
+        assert call["input_tokens"] == 0
+
+    def test_no_call_no_record(self):
+        semaphore = asyncio.Semaphore(0)
+
+        run, _ = _run(Clock(), [], budget=12, semaphore=semaphore)
+
+        assert run.calls == []
 
 
 class TestSuccess:

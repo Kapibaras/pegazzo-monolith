@@ -12,8 +12,17 @@ class ProviderErrorClass(StrEnum):
     OUTPUT_LIMIT = "output_limit"
 
 
+class CallOutcome(StrEnum):
+    """How one provider call ended when it is not one of the ``ProviderErrorClass`` values."""
+
+    OK = "ok"
+    TIMEOUT = "timeout"
+    CONNECTION = "connection"
+    MALFORMED_OUTPUT = "malformed_output"
+
+
 class ProviderUnavailableError(Exception):
-    """The provider is temporarily unavailable; retryable."""
+    """The provider is temporarily unavailable; retryable. ``call_outcome`` names how the call ended, when known."""
 
     error_class = ProviderErrorClass.TRANSIENT
 
@@ -24,12 +33,14 @@ class ProviderUnavailableError(Exception):
         retry_after: float | None = None,
         provider_status: str | None = None,
         provider_reason: str | None = None,
+        call_outcome: str | None = None,
     ):
         super().__init__(message)
         self.status_code = status_code
         self.retry_after = retry_after
         self.provider_status = provider_status
         self.provider_reason = provider_reason
+        self.call_outcome = call_outcome
         self.input_tokens = 0
         self.output_tokens = 0
 
@@ -50,6 +61,7 @@ class ExtractionError(Exception):
         self.error_class = error_class
         self.provider_status = provider_status
         self.provider_reason = provider_reason
+        self.call_outcome: str | None = None
         self.input_tokens = 0
         self.output_tokens = 0
 

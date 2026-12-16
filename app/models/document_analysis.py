@@ -29,6 +29,7 @@ class DocumentAnalysis(Base):
     analysis_started_at = Column(DateTime(timezone=True), nullable=True)
     result = Column(JSON, nullable=True)
     attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    provider_calls = Column(JSON, nullable=True)
 
     created_by = Column(String(30), ForeignKey("user.username", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), default=func.now(), nullable=False)

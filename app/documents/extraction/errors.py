@@ -1,3 +1,9 @@
-from app.errors.provider import ExtractionError, InputTooLargeError, ProviderErrorClass, ProviderUnavailableError
+from app.errors.provider import (
+    CallOutcome,
+    ExtractionError,
+    InputTooLargeError,
+    ProviderErrorClass,
+    ProviderUnavailableError,
+)
 
-__all__ = ["ExtractionError", "InputTooLargeError", "ProviderErrorClass", "ProviderUnavailableError"]
+__all__ = ["CallOutcome", "ExtractionError", "InputTooLargeError", "ProviderErrorClass", "ProviderUnavailableError"]

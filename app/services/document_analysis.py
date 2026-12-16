@@ -180,11 +180,16 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def _store_usage(analysis: DocumentAnalysis, run: ExtractionRun, model_version: str | None) -> None:
+    """Add the usage of *run* to the totals of every run and append its provider calls; duration is the last run's."""
     analysis.model_version = model_version or analysis.model_version
-    analysis.input_tokens = run.input_tokens
-    analysis.output_tokens = run.output_tokens
-    analysis.estimated_cost = run.estimated_cost
+    analysis.input_tokens = (analysis.input_tokens or 0) + run.input_tokens
+    analysis.output_tokens = (analysis.output_tokens or 0) + run.output_tokens
+    analysis.estimated_cost = round(float(analysis.estimated_cost or 0) + run.estimated_cost, 6)
     analysis.duration_ms = run.duration_ms
+    analysis.provider_calls = [
+        *(analysis.provider_calls or []),
+        *({"run": analysis.attempts, **call} for call in run.calls),
+    ]
     analysis.analyzed_at = datetime.now(UTC)
 
 
