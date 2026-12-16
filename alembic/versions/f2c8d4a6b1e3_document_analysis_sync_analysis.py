@@ -1,7 +1,7 @@
 """document_analysis: analysis claim, stored result and run count - PGZ-124
 
 Revision ID: f2c8d4a6b1e3
-Revises: e7a3c9d1f5b2
+Revises: f2c6a9d4e8b1
 Create Date: 2026-12-06 12:00:00.000000
 
 """
@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = 'f2c8d4a6b1e3'
-down_revision: Union[str, Sequence[str], None] = 'e7a3c9d1f5b2'
+down_revision: Union[str, Sequence[str], None] = 'f2c6a9d4e8b1'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
