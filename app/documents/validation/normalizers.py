@@ -5,6 +5,8 @@ from decimal import Decimal
 
 TWO_DIGIT_YEAR_PIVOT = 50
 
+NAME_ABBREVIATIONS = {"MA": "MARIA", "GPE": "GUADALUPE", "FCO": "FRANCISCO"}
+
 MONTHS = {
     "ENE": 1,
     "FEB": 2,
@@ -26,6 +28,7 @@ _DATE_CONNECTORS = re.compile(r"\bDEL?\b")
 _AMOUNT_NOISE = re.compile(r"\$|\bMXN\b|\bM\.?\s?N\.?(?=\s|$)|\s")
 _AMOUNT = re.compile(r"-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?")
 _COMPACT_NOISE = re.compile(r"[\s\-.]")
+_PUNCTUATION = re.compile(r"[^\w\s]")
 
 
 def strip_accents(value: str) -> str:
@@ -43,6 +46,21 @@ def upper(value: str) -> str:
 def compact(value: str) -> str:
     """Upper-case identifier without spaces, hyphens or dots (`abc-123 4` -> `ABC1234`)."""
     return _COMPACT_NOISE.sub("", value).upper()
+
+
+def words(value: str) -> list[str]:
+    """Upper-case words without accents or punctuation (`Quálitas, S.A.` -> `['QUALITAS', 'S', 'A']`)."""
+    return _PUNCTUATION.sub(" ", strip_accents(value).upper()).split()
+
+
+def name_tokens(value: str) -> list[str]:
+    """Words of a person name with the common abbreviations expanded (`Ma. José` -> `['MARIA', 'JOSE']`)."""
+    return [NAME_ABBREVIATIONS.get(word, word) for word in words(value)]
+
+
+def title_words(value: str) -> str:
+    """Trim, collapse spaces and capitalize each word (`gris   plata` -> `Gris Plata`)."""
+    return " ".join(word.capitalize() for word in value.split())
 
 
 def _year(token: str) -> int | None:

@@ -47,12 +47,27 @@ CHECKS: dict[str, tuple[Callable[..., bool], ValidationReason]] = {
 }
 
 
+def failed_checks(checks: list[dict], values: Mapping[str, str]) -> list[dict]:
+    """Return the declared checks whose fields all have a trusted value and that fail."""
+    return [
+        entry
+        for entry in checks
+        if all(name in values for name in entry["fields"])
+        and not CHECKS[entry["check"]][0](*(values[name] for name in entry["fields"]))
+    ]
+
+
 def run_consistency(checks: list[dict], values: Mapping[str, str]) -> list[ValidationReason]:
     """Run the declared checks whose fields all have a trusted value; return the reasons of the failing ones."""
-    reasons: list[ValidationReason] = []
-    for entry in checks:
-        check, reason = CHECKS[entry["check"]]
-        fields = entry["fields"]
-        if all(name in values for name in fields) and not check(*(values[name] for name in fields)):
-            reasons.append(reason)
-    return list(dict.fromkeys(reasons))
+    return list(dict.fromkeys(CHECKS[entry["check"]][1] for entry in failed_checks(checks, values)))
+
+
+def inconsistent_key_fields(checks: list[dict], values: Mapping[str, str], key_fields: list[str]) -> list[str]:
+    """Return the key fields of every failing check (a key field that contradicts another value rejects the document)."""
+    names = (name for entry in failed_checks(checks, values) for name in entry["fields"] if name in key_fields)
+    return list(dict.fromkeys(names))
+
+
+def distrusted_fields(checks: list[dict], values: Mapping[str, str]) -> dict[str, ValidationReason]:
+    """Return the `distrust` field of every failing check (the value without a check digit) with the check reason."""
+    return {entry["distrust"]: CHECKS[entry["check"]][1] for entry in failed_checks(checks, values) if "distrust" in entry}

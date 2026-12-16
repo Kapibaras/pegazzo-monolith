@@ -64,7 +64,30 @@
         "date"
       ]
     },
-    "consistency": []
+    "consistency": [],
+    "cross_checks": [
+      {
+        "field": "curp",
+        "compare": "code",
+        "siblings": {
+          "ine": "curp"
+        },
+        "entity": "curp"
+      },
+      {
+        "field": "curp",
+        "compare": "curp_birth_date",
+        "siblings": {
+          "ine": "date_of_birth"
+        },
+        "entity": "birth_date"
+      }
+    ]
+  },
+  "form_mapping": {
+    "associate": {
+      "rfc": "rfc"
+    }
   },
   "acceptance": {
     "min_expected_filled": 1.0,

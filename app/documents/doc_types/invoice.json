@@ -92,9 +92,38 @@
           "subtotal",
           "iva",
           "total"
-        ]
+        ],
+        "distrust": "total"
+      }
+    ],
+    "cross_checks": [
+      {
+        "field": "vin",
+        "compare": "code",
+        "siblings": {
+          "circulation_card": "vin"
+        },
+        "entity": "vin"
+      },
+      {
+        "field": "engine_number",
+        "compare": "code",
+        "siblings": {
+          "circulation_card": "engine_number"
+        },
+        "entity": "engine_serial_number"
       }
     ]
+  },
+  "form_mapping": {
+    "car": {
+      "bill_number": "invoice_number",
+      "unit_billing_value": "total",
+      "agency_color": {
+        "from": "color",
+        "transform": "title_words"
+      }
+    }
   },
   "acceptance": {
     "min_expected_filled": 1.0,

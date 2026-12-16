@@ -45,7 +45,6 @@
   ],
   "validation": {
     "key_fields": [
-      "financier",
       "contract_number",
       "vin"
     ],
@@ -63,7 +62,23 @@
         "year"
       ]
     },
-    "consistency": []
+    "consistency": [],
+    "cross_checks": [
+      {
+        "field": "vin",
+        "compare": "code",
+        "siblings": {
+          "circulation_card": "vin"
+        },
+        "entity": "vin"
+      }
+    ]
+  },
+  "form_mapping": {
+    "car": {
+      "financing_agency": "financier",
+      "financing_contract_number": "contract_number"
+    }
   },
   "acceptance": {
     "min_expected_filled": 1.0,
