@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import and_, or_
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.enum.document import AnalysisStatus
 from app.errors.database import DBOperationError
@@ -72,9 +73,26 @@ class DocumentAnalysisRepository(DBRepository):
             raise DBOperationError("Error updating document analysis in the database") from ex
         return claimed == 1
 
-    def save(self, analysis: DocumentAnalysis) -> DocumentAnalysis:
-        """Commit the changes of an analysis (own transaction: the analysis endpoint saves nothing else)."""
+    def finish(self, analysis: DocumentAnalysis, claimed_at: datetime) -> bool:
+        """Commit the outcome of a run only while the run still owns its claim; return whether it was stored.
+
+        The row is locked by a conditional update on ``analyzing`` and the claim time, so a newer claim, a finished
+        result or a consumed analysis is never overwritten by a slow run.
+        """
         try:
+            with self.db.no_autoflush:
+                owned = (
+                    self.db.query(DocumentAnalysis)
+                    .filter(
+                        DocumentAnalysis.id == analysis.id,
+                        DocumentAnalysis.status == AnalysisStatus.ANALYZING.value,
+                        DocumentAnalysis.analysis_started_at == claimed_at,
+                    )
+                    .update({DocumentAnalysis.attempts: DocumentAnalysis.attempts}, synchronize_session=False)
+                )
+            if owned != 1:
+                self.db.rollback()
+                return False
             self.db.add(analysis)
             self.db.commit()
             self.db.refresh(analysis)
@@ -82,7 +100,28 @@ class DocumentAnalysisRepository(DBRepository):
             self.db.rollback()
             logger.error("Error saving document analysis %s: %s", analysis.id, ex)
             raise DBOperationError("Error updating document analysis in the database") from ex
-        return analysis
+        return True
+
+    def release(self, analysis_id: UUID, claimed_at: datetime) -> None:
+        """Undo a claim whose run did not finish: back to ``uploaded`` with the run refunded (best effort, never raises)."""
+        try:
+            self.db.rollback()
+            self.db.query(DocumentAnalysis).filter(
+                DocumentAnalysis.id == analysis_id,
+                DocumentAnalysis.status == AnalysisStatus.ANALYZING.value,
+                DocumentAnalysis.analysis_started_at == claimed_at,
+            ).update(
+                {
+                    DocumentAnalysis.status: AnalysisStatus.UPLOADED.value,
+                    DocumentAnalysis.analysis_started_at: None,
+                    DocumentAnalysis.attempts: DocumentAnalysis.attempts - 1,
+                },
+                synchronize_session=False,
+            )
+            self.db.commit()
+        except SQLAlchemyError as ex:
+            self.db.rollback()
+            logger.error("Error releasing the claim of document analysis %s: %s", analysis_id, ex)
 
     def get_many_for_update(self, analysis_ids: list[UUID]) -> dict[UUID, DocumentAnalysis]:
         """Return the analyses with the given ids, row-locked until the caller's transaction ends.

@@ -350,6 +350,47 @@ class TestUnavailable:
         assert stored.reason == "provider_unavailable"
         assert stored.input_tokens == 6000
 
+    def test_provider_down_spends_the_run(self, authorized_client, provider):
+        analysis = _analysis(authorized_client, status=AnalysisStatus.FAILED.value, attempts=1)
+        provider["runs"].append(_run(error=ProviderUnavailableError("Provider unavailable (503)", 503)))
+
+        authorized_client.post(URL, json=_body(analysis))
+
+        assert authorized_client.document_analysis_repo.analyses[analysis.id].attempts == 2
+
+    @pytest.mark.parametrize("error_class", [ProviderErrorClass.QUOTA_OR_BILLING, ProviderErrorClass.CONFIGURATION])
+    def test_service_failures_do_not_spend_the_run(self, authorized_client, provider, error_class):
+        analysis = _analysis(authorized_client, status=AnalysisStatus.FAILED.value, attempts=2)
+        provider["runs"].append(_run(error=ExtractionError("no", 403, error_class)))
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 503
+        assert response.json()["manual_entry_allowed"] is True
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert stored.status == AnalysisStatus.FAILED.value
+        assert stored.attempts == 2
+
+    def test_no_provider_call_does_not_spend_the_run(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        provider["runs"].append(_run(error=ProviderUnavailableError("Too many analyses in progress"), attempts=0))
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 503
+        assert response.json()["code"] == "provider_unavailable"
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert stored.status == AnalysisStatus.FAILED.value
+        assert stored.attempts == 0
+
+    def test_output_limit_spends_the_run(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        provider["runs"].append(_run(error=ExtractionError("cut", None, ProviderErrorClass.OUTPUT_LIMIT)))
+
+        authorized_client.post(URL, json=_body(analysis))
+
+        assert authorized_client.document_analysis_repo.analyses[analysis.id].attempts == 1
+
     def test_provider_down_admin(self, admin_authorized_client, provider):
         analysis = _analysis(admin_authorized_client, owner="adminuser")
         provider["runs"].append(_run(error=ProviderUnavailableError("Provider unavailable (503)", 503)))
@@ -500,6 +541,24 @@ class TestStoredResult:
         assert response.status_code == 200
         assert response.json() == body
         assert provider["calls"] == []
+
+    @pytest.mark.usefixtures("storage")
+    def test_a_run_that_lost_its_claim_keeps_the_newer_result(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        newer = {"analysis_id": str(analysis.id), "prefill": {"plate": "NEWER"}}
+        repo = authorized_client.document_analysis_repo
+        provider["runs"].append(_run(_extraction(CIRCULATION_CARD, "circulation_card")))
+
+        def overtaken(stored, _claimed_at):
+            stored.status = AnalysisStatus.ANALYZED.value
+            stored.result = {"status_code": 200, "body": newer}
+            return False
+
+        with patch.object(repo, "finish", side_effect=overtaken):
+            response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 200
+        assert response.json() == newer
 
     @pytest.mark.usefixtures("storage")
     def test_stale_claim_on_the_last_run_is_not_claimed_again(self, authorized_client, provider):
@@ -740,7 +799,7 @@ class TestLogging:
         assert VIN not in record.getMessage()
         assert "SMU" not in record.getMessage()
 
-    def test_unexpected_error_marks_the_analysis_failed(self, authorized_client):
+    def test_unexpected_error_releases_the_claim(self, authorized_client):
         analysis = _analysis(authorized_client)
 
         with (
@@ -749,7 +808,10 @@ class TestLogging:
         ):
             authorized_client.post(URL, json=_body(analysis))
 
-        assert authorized_client.document_analysis_repo.analyses[analysis.id].status == AnalysisStatus.FAILED.value
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert stored.status == AnalysisStatus.UPLOADED.value
+        assert stored.attempts == 0
+        assert stored.analysis_started_at is None
 
 
 class TestDownload:
@@ -767,7 +829,9 @@ class TestDownload:
 
         assert response.status_code == 400
         assert response.json()["code"] == "analysis_file_missing"
-        assert authorized_client.document_analysis_repo.analyses[analysis.id].status == AnalysisStatus.FAILED.value
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert stored.status == AnalysisStatus.UPLOADED.value
+        assert stored.attempts == 0
         assert provider["calls"] == []
 
     def test_other_storage_errors_propagate(self, authorized_client):

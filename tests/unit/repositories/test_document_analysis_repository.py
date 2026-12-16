@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.errors.database import DBOperationError
@@ -183,25 +184,88 @@ class TestAnalysisClaim:
 
         assert repo.claim(analysis.id, now, now, 3) is False
 
-    def test_save_persists_the_result(self, analysis_db):
-        repo = DocumentAnalysisRepository(analysis_db)
+    @staticmethod
+    def _claimed(repo):
         analysis = repo.create(_new())
+        claimed_at = datetime.now(UTC)
+        repo.claim(analysis.id, claimed_at, claimed_at - timedelta(minutes=2), 3)
+        return repo.get(analysis.id), claimed_at
+
+    def test_finish_stores_the_outcome_of_the_owner(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
         analysis.status = "analyzed"
         analysis.result = {"status_code": 200, "body": {}}
 
-        repo.save(analysis)
+        assert repo.finish(analysis, claimed_at) is True
 
         other = sessionmaker(bind=analysis_db.get_bind())()
         stored = other.get(DocumentAnalysis, analysis.id)
         assert stored.status == "analyzed"
         assert stored.result == {"status_code": 200, "body": {}}
 
-    @pytest.mark.parametrize("method", ["claim", "save"])
+    def test_finish_of_an_overtaken_run_changes_nothing(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+        newer = claimed_at + timedelta(minutes=3)
+        repo.claim(analysis.id, newer, claimed_at + timedelta(seconds=1), 3)
+        analysis = repo.get(analysis.id)
+        analysis.status = "failed"
+
+        assert repo.finish(analysis, claimed_at) is False
+
+        stored = repo.get(analysis.id)
+        assert stored.status == "analyzing"
+        assert stored.attempts == 2
+
+    @pytest.mark.parametrize("status", ["analyzed", "consumed"])
+    def test_finish_never_overwrites_a_finished_analysis(self, analysis_db, status):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+        other = sessionmaker(bind=analysis_db.get_bind())()
+        other.get(DocumentAnalysis, analysis.id).status = status
+        other.commit()
+        analysis = repo.get(analysis.id)
+        analysis.status = "failed"
+
+        assert repo.finish(analysis, claimed_at) is False
+        assert repo.get(analysis.id).status == status
+
+    def test_release_refunds_the_run(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+
+        repo.release(analysis.id, claimed_at)
+
+        stored = repo.get(analysis.id)
+        assert stored.status == "uploaded"
+        assert stored.analysis_started_at is None
+        assert stored.attempts == 0
+
+    def test_release_of_an_overtaken_run_changes_nothing(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+
+        repo.release(analysis.id, claimed_at - timedelta(seconds=1))
+
+        assert repo.get(analysis.id).status == "analyzing"
+
+    def test_release_never_raises(self):
+        db = Mock(spec=Session)
+        db.commit.side_effect = SQLAlchemyError("db down")
+
+        DocumentAnalysisRepository(db).release(uuid.uuid4(), datetime.now(UTC))
+
+        assert db.rollback.call_count == 2
+
+    @pytest.mark.parametrize("method", ["claim", "finish"])
     def test_failures_roll_back(self, method):
         db = Mock(spec=Session)
         db.commit.side_effect = RuntimeError("db down")
+        db.query.return_value.filter.return_value.update.return_value = 1
         repo = DocumentAnalysisRepository(db)
-        args = (uuid.uuid4(), datetime.now(UTC), datetime.now(UTC), 3) if method == "claim" else (_new(),)
+        now = datetime.now(UTC)
+        args = (uuid.uuid4(), now, now, 3) if method == "claim" else (_new(), now)
 
         with pytest.raises(DBOperationError):
             getattr(repo, method)(*args)

@@ -44,10 +44,21 @@ class DocumentAnalysisRepositoryMock:
         analysis.attempts = (analysis.attempts or 0) + 1
         return True
 
-    def save(self, analysis: DocumentAnalysis) -> DocumentAnalysis:
-        """Store the analysis."""
+    def finish(self, analysis: DocumentAnalysis, claimed_at: datetime) -> bool:
+        """Store the outcome when the run still owns its claim."""
+        if analysis.analysis_started_at != claimed_at:
+            return False
         self.analyses[analysis.id] = analysis
-        return analysis
+        return True
+
+    def release(self, analysis_id: UUID, claimed_at: datetime) -> None:
+        """Undo a claim: back to uploaded with the run refunded."""
+        analysis = self.analyses.get(analysis_id)
+        if analysis is None or analysis.analysis_started_at != claimed_at:
+            return
+        analysis.status = AnalysisStatus.UPLOADED.value
+        analysis.analysis_started_at = None
+        analysis.attempts = (analysis.attempts or 1) - 1
 
     def get_many_for_update(self, analysis_ids: list[UUID]) -> dict[UUID, DocumentAnalysis]:
         """Return the stored analyses with the given ids."""

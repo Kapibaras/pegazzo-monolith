@@ -26,6 +26,7 @@ from app.documents.analysis import (
 )
 from app.documents.extraction import DocumentExtractor, ExtractionFile
 from app.documents.extraction.classifier import classify_provider_error
+from app.documents.extraction.errors import ProviderErrorClass
 from app.documents.extraction.retry import ExtractionRun, extract_with_retries
 from app.documents.quality import QualityGate
 from app.documents.registry import (
@@ -46,7 +47,6 @@ from app.enum.document import (
     AnalysisStatus,
     DocumentAnalysisStatus,
     DocumentCategory,
-    DocumentErrorReason,
 )
 from app.errors.document import InvalidContentTypeException
 from app.errors.document_analysis import (
@@ -83,6 +83,7 @@ from app.storage import r2
 from app.utils.logging_config import logger
 
 TMP_PREFIX = "tmp/analysis"
+NOT_CHARGED_ERROR_CLASSES = frozenset({ProviderErrorClass.QUOTA_OR_BILLING, ProviderErrorClass.CONFIGURATION})
 
 
 def temp_key(analysis_id: uuid.UUID, index: int, content_type: str) -> str:
@@ -283,12 +284,20 @@ class DocumentAnalysisService:
 
         try:
             outcome = self._run(analysis, data, entity, siblings, log)
-        except Exception:
-            analysis.status = AnalysisStatus.FAILED.value
-            analysis.reason = DocumentErrorReason.PROVIDER_UNAVAILABLE.value
-            self.repository.save(analysis)
-            log.emit(started, "error", 500)
+            step = time.monotonic()
+            stored = self.repository.finish(analysis, now)
+            log.step("persist", step)
+        except Exception as ex:
+            self.repository.release(analysis.id, now)
+            log.emit(started, "error", getattr(ex, "status_code", 500))
             raise
+        if not stored:
+            logger.warning("Analysis %s lost its claim while running; the newer state is kept", analysis.id)
+            current = self.repository.get(analysis.id)
+            settled = self._settled(current, stale_before, caller, log, started) if current is not None else None
+            if settled is not None:
+                return settled
+            raise AnalysisInProgressException(analysis.id)
         log.emit(started, analysis.status, outcome.status_code)
         return respond(outcome, caller.role, analysis.status, analysis.reason)
 
@@ -453,9 +462,6 @@ class DocumentAnalysisService:
             analysis.prefill = None
             outcome = AnalysisOutcome(422, rejected_body(analysis.reason, validation.rejected_fields))
         analysis.result = {"status_code": outcome.status_code, "body": outcome.body, **stored}
-        step = time.monotonic()
-        self.repository.save(analysis)
-        log.step("persist", step)
         return outcome
 
     def _store_rejection(
@@ -471,7 +477,6 @@ class DocumentAnalysisService:
         analysis.prefill = None
         analysis.analyzed_at = datetime.now(UTC)
         analysis.result = {"status_code": outcome.status_code, "body": outcome.body}
-        self.repository.save(analysis)
         return outcome
 
     def _store_failure(self, analysis: DocumentAnalysis, run: ExtractionRun, log: "AnalysisLog") -> AnalysisOutcome:
@@ -482,12 +487,13 @@ class DocumentAnalysisService:
         _store_usage(analysis, run, None)
         if response.analysis_status is AnalysisStatus.REJECTED:
             return self._store_rejection(analysis, response.reason.value, [], response.detail)
+        if run.attempts == 0 or error_class in NOT_CHARGED_ERROR_CLASSES:
+            analysis.attempts = max((analysis.attempts or 1) - 1, 0)
         outcome = AnalysisOutcome(response.status_code, unavailable_body(failure_code(response), response.detail))
         analysis.status = AnalysisStatus.FAILED.value
         analysis.reason = response.reason.value
         analysis.prefill = None
         analysis.result = {"status_code": outcome.status_code, "body": outcome.body}
-        self.repository.save(analysis)
         return outcome
 
     def request_upload_urls(

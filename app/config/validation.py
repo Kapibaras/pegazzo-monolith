@@ -1,4 +1,4 @@
-from .constants import ExtractionConfig
+from .constants import AnalysisConfig, ExtractionConfig, StorageConfig
 from .variables import AI, ENVIRONMENT
 
 
@@ -15,6 +15,12 @@ def validate_ai_settings() -> None:
         raise ValueError(
             f"AI_RETRY_BUDGET_SECONDS ({AI.RETRY_BUDGET_SECONDS}) must be >= "
             f"GEMINI_TIMEOUT_SECONDS ({AI.GEMINI_TIMEOUT_SECONDS})",
+        )
+    longest_run = AI.RETRY_BUDGET_SECONDS + StorageConfig.READ_TIMEOUT_SECONDS
+    if longest_run >= AnalysisConfig.CLAIM_STALE_SECONDS:
+        raise ValueError(
+            f"AI_RETRY_BUDGET_SECONDS ({AI.RETRY_BUDGET_SECONDS}) plus the storage read timeout "
+            f"({StorageConfig.READ_TIMEOUT_SECONDS}) must be below the claim expiry ({AnalysisConfig.CLAIM_STALE_SECONDS})",
         )
     if AI.MAX_DOCUMENT_BYTES <= 0:
         raise ValueError(f"AI_MAX_DOCUMENT_BYTES must be > 0 (got {AI.MAX_DOCUMENT_BYTES})")
