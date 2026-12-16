@@ -45,19 +45,26 @@
     "id_cif",
     "taxpayer_status"
   ],
-  "validators": {
-    "rfc": {
-      "regex": "[A-Z\u00d1&]{3,4}\\d{6}[A-Z0-9]{3}",
-      "description": "RFC de 12 o 13 caracteres"
+  "validation": {
+    "key_fields": [
+      "rfc",
+      "full_name"
+    ],
+    "rules": {
+      "rfc": [
+        "rfc"
+      ],
+      "curp": [
+        "curp"
+      ],
+      "postal_code": [
+        "postal_code"
+      ],
+      "issue_date": [
+        "date"
+      ]
     },
-    "curp": {
-      "regex": "[A-Z]{4}\\d{6}[HMX][A-Z]{2}[A-Z]{3}[A-Z0-9]\\d",
-      "description": "CURP de 18 caracteres"
-    },
-    "postal_code": {
-      "regex": "\\d{5}",
-      "description": "5 d\u00edgitos"
-    }
+    "consistency": []
   },
   "acceptance": {
     "min_expected_filled": 1.0,
