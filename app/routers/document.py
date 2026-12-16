@@ -38,6 +38,7 @@ _STORED_FILE_ERRORS = {
         ),
     },
     409: {"description": "`document_key_in_use`: the file is already linked to another document."},
+    503: {"description": "`storage_unavailable`: the file storage could not be reached to check the file; retry later."},
 }
 
 

@@ -38,6 +38,7 @@ _STORED_FILE_ERRORS = {
             "an invalid stored file is deleted."
         ),
     },
+    503: {"description": "`storage_unavailable`: the file storage could not be reached to check the file; retry later."},
 }
 
 

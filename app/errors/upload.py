@@ -45,3 +45,14 @@ class DocumentKeyInUseException(PegazzoException):
             detail="The file is already linked to another document",
             code="document_key_in_use",
         )
+
+
+class StorageUnavailableException(PegazzoException):
+    """Raised when the storage cannot be reached to check an uploaded file."""
+
+    def __init__(self):
+        super().__init__(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The file storage is not available; try again later",
+            code="storage_unavailable",
+        )

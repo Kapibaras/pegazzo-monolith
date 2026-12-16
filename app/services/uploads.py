@@ -1,7 +1,7 @@
 import re
 from collections.abc import Callable, Iterable
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from app.config import UPLOADS
 from app.errors import PegazzoException
@@ -9,6 +9,7 @@ from app.errors.document_analysis import EmptyFileException, FileTooLargeExcepti
 from app.errors.upload import (
     DocumentKeyInUseException,
     InvalidUploadReferenceException,
+    StorageUnavailableException,
     UploadedFileMismatchException,
     UploadedFileMissingException,
 )
@@ -39,7 +40,7 @@ def verify_document_upload(key: str, entity_type: str, entity_id: str, key_in_us
     if key_in_use(key):
         raise DocumentKeyInUseException
     _verify_stored(
-        r2.head_document(key),
+        _head(r2.head_document, key),
         extension,
         ALLOWED_CONTENT_TYPES,
         UPLOADS.MAX_DOCUMENT_BYTES,
@@ -54,7 +55,7 @@ def verify_image_upload(url: str, entity_type: str, entity_id: str) -> None:
     if extension is None:
         raise InvalidUploadReferenceException
     _verify_stored(
-        r2.head_image(key),
+        _head(r2.head_image, key),
         extension,
         ALLOWED_IMAGE_CONTENT_TYPES,
         UPLOADS.MAX_IMAGE_BYTES,
@@ -68,6 +69,14 @@ def verify_new_images(urls: Iterable[str | None], current: Iterable[str | None],
     for url in urls:
         if url and url not in known:
             verify_image_upload(url, entity_type, entity_id)
+
+
+def _head(head: Callable[[str], StoredObject | None], key: str) -> StoredObject | None:
+    try:
+        return head(key)
+    except (BotoCoreError, ClientError) as ex:
+        logger.error("Storage check of an uploaded file failed: %s", ex, exc_info=True)
+        raise StorageUnavailableException from ex
 
 
 def _own_key_extension(key: str, entity_type: str, entity_id: str, extensions: frozenset[str]) -> str | None:
@@ -107,6 +116,6 @@ def _verify_stored(
         return
     try:
         delete()
-    except ClientError as ex:
+    except (BotoCoreError, ClientError) as ex:
         logger.error("Storage delete of a rejected upload failed: %s", ex, exc_info=True)
     raise error

@@ -1,13 +1,14 @@
 from unittest.mock import MagicMock
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError
 
 from app.config import UPLOADS
 from app.errors.document_analysis import EmptyFileException, FileTooLargeException
 from app.errors.upload import (
     DocumentKeyInUseException,
     InvalidUploadReferenceException,
+    StorageUnavailableException,
     UploadedFileMismatchException,
     UploadedFileMissingException,
 )
@@ -130,12 +131,30 @@ class TestVerifyDocumentUpload:
 
         storage.delete_document.assert_called_once_with(DOC_KEY)
 
-    def test_failed_delete_still_rejects(self, storage):
+    @pytest.mark.parametrize(
+        "failure",
+        [ClientError({"Error": {"Code": "500"}}, "DeleteObject"), EndpointConnectionError(endpoint_url="https://r2")],
+    )
+    def test_failed_delete_still_rejects(self, storage, failure):
         storage.head_document.return_value = StoredObject(size=0, content_type="application/pdf")
-        storage.delete_document.side_effect = ClientError({"Error": {"Code": "500"}}, "DeleteObject")
+        storage.delete_document.side_effect = failure
 
         with pytest.raises(EmptyFileException):
             verify_document_upload(DOC_KEY, "car", "CAR-1", _not_used)
+
+    @pytest.mark.parametrize(
+        "failure",
+        [ClientError({"Error": {"Code": "500"}}, "HeadObject"), EndpointConnectionError(endpoint_url="https://r2")],
+    )
+    def test_storage_failure_on_the_check_is_unavailable(self, storage, failure):
+        storage.head_document.side_effect = failure
+
+        with pytest.raises(StorageUnavailableException) as exc:
+            verify_document_upload(DOC_KEY, "car", "CAR-1", _not_used)
+
+        assert exc.value.status_code == 503
+        assert exc.value.code == "storage_unavailable"
+        storage.delete_document.assert_not_called()
 
 
 class TestVerifyImageUpload:
@@ -177,6 +196,14 @@ class TestVerifyImageUpload:
             verify_image_upload(IMAGE_URL, "car_photo", "CAR-1")
 
         storage.delete_image.assert_called_once()
+
+    def test_storage_failure_on_the_check_is_unavailable(self, storage):
+        storage.head_image.side_effect = EndpointConnectionError(endpoint_url="https://r2")
+
+        with pytest.raises(StorageUnavailableException):
+            verify_image_upload(IMAGE_URL, "car_photo", "CAR-1")
+
+        storage.delete_image.assert_not_called()
 
     def test_missing_image(self, storage):
         storage.head_image.return_value = None
