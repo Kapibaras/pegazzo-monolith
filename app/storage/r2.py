@@ -1,22 +1,40 @@
+import threading
 from dataclasses import dataclass
+from functools import cache
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from app.config.constants import StorageConfig
 from app.config.variables import R2
 from app.utils.logging_config import logger
 
+_client_lock = threading.Lock()
 
-def _get_client():
+
+@cache
+def build_client():
+    """Create the R2 client once; ``build_client.cache_clear()`` drops it."""
     return boto3.client(
         "s3",
         endpoint_url=R2.ENDPOINT,
         aws_access_key_id=R2.ACCESS_KEY_ID,
         aws_secret_access_key=R2.SECRET_ACCESS_KEY,
-        config=Config(signature_version="s3v4"),
+        config=Config(
+            signature_version="s3v4",
+            connect_timeout=StorageConfig.CONNECT_TIMEOUT_SECONDS,
+            read_timeout=StorageConfig.READ_TIMEOUT_SECONDS,
+            retries={"mode": "standard", "max_attempts": StorageConfig.MAX_ATTEMPTS},
+        ),
         region_name="auto",
     )
+
+
+def _get_client():
+    """Return the shared R2 client, created once under a lock (boto3 clients are thread-safe, creating them is not)."""
+    with _client_lock:
+        return build_client()
 
 
 @dataclass(frozen=True)

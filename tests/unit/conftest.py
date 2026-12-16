@@ -9,6 +9,7 @@ from app.dependencies import RepositoryFactory
 from app.enum.auth import Role
 from app.main import app
 from app.models.users import User
+from app.storage import r2
 from tests.mocks import (
     AssociateRepositoryMock,
     BalanceRepositoryMock,
@@ -48,6 +49,13 @@ def disable_metrics_listener(monkeypatch):
         "app.database.events.transaction_metrics_after_flush",
         lambda *_args, **_kwargs: None,
     )
+
+
+@pytest.fixture(autouse=True)
+def reset_r2_client():
+    r2.build_client.cache_clear()
+    yield
+    r2.build_client.cache_clear()
 
 
 @pytest.fixture(autouse=True)

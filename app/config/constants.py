@@ -10,6 +10,14 @@ class DocumentConfig:
     ANALYSIS_RETENTION_HOURS = 24
 
 
+class StorageConfig:
+    """R2 client timeouts and retries, so a slow or unreachable R2 never holds a request for minutes."""
+
+    CONNECT_TIMEOUT_SECONDS = 5
+    READ_TIMEOUT_SECONDS = 30
+    MAX_ATTEMPTS = 3
+
+
 class ExtractionConfig:
     """Gemini extraction service configuration."""
 
