@@ -204,6 +204,19 @@ class TestAnalysisClaim:
         assert stored.status == "analyzed"
         assert stored.result == {"status_code": 200, "body": {}}
 
+    def test_finish_after_the_connection_was_released(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+        analysis.files = [{"key": "k", "etag": "e1"}]
+
+        repo.release_connection()
+        analysis.status = "analyzed"
+        analysis.result = {"status_code": 200, "body": {}}
+
+        assert repo.finish(analysis, claimed_at) is True
+        stored = repo.get(analysis.id)
+        assert (stored.status, stored.files) == ("analyzed", [{"key": "k", "etag": "e1"}])
+
     def test_finish_of_an_overtaken_run_changes_nothing(self, analysis_db):
         repo = DocumentAnalysisRepository(analysis_db)
         analysis, claimed_at = self._claimed(repo)

@@ -123,6 +123,10 @@ class DocumentAnalysisRepository(DBRepository):
             raise DBOperationError("Error updating document analysis in the database") from ex
         return True
 
+    def release_connection(self) -> None:
+        """End the session's transaction and return its connection to the pool; loaded analyses stay usable."""
+        self.db.close()
+
     def release(self, analysis_id: UUID, claimed_at: datetime) -> None:
         """Undo a claim whose run did not finish: back to ``uploaded`` with the run refunded (best effort, never raises)."""
         try:

@@ -175,7 +175,7 @@ class TestProviderCalls:
     def test_no_call_no_record(self):
         semaphore = asyncio.Semaphore(0)
 
-        run, _ = _run(Clock(), [], budget=12, semaphore=semaphore)
+        run, _ = _run(Clock(), [], budget=10.01, semaphore=semaphore)
 
         assert run.calls == []
 

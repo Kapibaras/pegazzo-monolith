@@ -936,6 +936,33 @@ class TestLogging:
         assert VIN not in record.getMessage()
         assert "SMU" not in record.getMessage()
 
+    def test_database_connection_is_released_during_the_provider_call(self, authorized_client):
+        analysis = _analysis(authorized_client)
+        repo = authorized_client.document_analysis_repo
+        seen = []
+
+        async def fake(_extractor, _files, _declared_type, **_options):
+            seen.append(repo.released_connections)
+            return _run(_extraction(CIRCULATION_CARD, "circulation_card"))
+
+        with patch(RETRIES, new=fake):
+            response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 200
+        assert seen == [1]
+
+    def test_stored_results_keep_the_connection(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        provider["runs"].append(_run(_extraction(CIRCULATION_CARD, "circulation_card")))
+        authorized_client.post(URL, json=_body(analysis))
+        repo = authorized_client.document_analysis_repo
+        repo.released_connections = 0
+
+        authorized_client.post(URL, json=_body(analysis))
+
+        assert repo.released_connections == 0
+        assert len(provider["calls"]) == 1
+
     def test_unexpected_error_releases_the_claim(self, authorized_client):
         analysis = _analysis(authorized_client)
 

@@ -11,6 +11,7 @@ class DocumentAnalysisRepositoryMock:
     def __init__(self):
         """Start with no analyses."""
         self.analyses: dict[UUID, DocumentAnalysis] = {}
+        self.released_connections = 0
 
     def reset(self):
         """Reset the mock state."""
@@ -55,6 +56,10 @@ class DocumentAnalysisRepositoryMock:
         """Store the re-evaluated result."""
         self.analyses[analysis.id] = analysis
         return True
+
+    def release_connection(self) -> None:
+        """Count the released connections."""
+        self.released_connections += 1
 
     def release(self, analysis_id: UUID, claimed_at: datetime) -> None:
         """Undo a claim: back to uploaded with the run refunded."""

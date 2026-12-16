@@ -85,7 +85,7 @@ def request_analysis_upload_url(
         },
     },
 )
-def analyze_document(
+async def analyze_document(
     body: AnalyzeRequestSchema = Body(...),
     service: DocumentAnalysisService = Depends(ServiceFactory.document_analysis_service),
     user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
@@ -99,5 +99,5 @@ def analyze_document(
     call. `manual_entry_allowed` (in `422`, `503` and `analysis_attempts_exceeded`) is true only for an owner and
     never for a wrong document.
     """
-    outcome = service.analyze(body, user)
+    outcome = await service.analyze(body, user)
     return JSONResponse(status_code=outcome.status_code, content=outcome.body)

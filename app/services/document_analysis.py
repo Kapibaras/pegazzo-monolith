@@ -4,10 +4,9 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from typing import Any
 
-import anyio.from_thread
+import anyio.to_thread
 from botocore.exceptions import ClientError
 from sqlalchemy import inspect as sa_inspect
 
@@ -231,6 +230,19 @@ def _stored_extraction(analysis: DocumentAnalysis) -> ExtractionResult:
     )
 
 
+@dataclass
+class ClaimedAnalysis:
+    """An analysis claimed by this request, with what its run needs."""
+
+    analysis: DocumentAnalysis
+    claimed_at: datetime
+    stale_before: datetime
+    entity: dict[str, Any] | None
+    siblings: dict[str, Level1Result]
+    files: list[ExtractionFile] = field(default_factory=list)
+    outcome: AnalysisOutcome | None = None
+
+
 class AnalysisLog:
     """One structured log line per analysis request; never extracted values, file contents or URLs."""
 
@@ -292,14 +304,43 @@ class DocumentAnalysisService:
         self.document_repository = document_repository
         self.context = context
 
-    def analyze(self, data: AnalyzeRequestSchema, caller: AuthUser) -> AnalysisOutcome:
+    async def analyze(self, data: AnalyzeRequestSchema, caller: AuthUser) -> AnalysisOutcome:
         """Analyze an uploaded document within the request and return the status and body of the response.
 
         A stored result is returned without calling the provider again; ``manual_entry_allowed`` is computed for
-        the caller on every response.
+        the caller on every response. Database and storage work runs in worker threads; the database connection
+        is given back to the pool while the provider is called.
         """
         started = time.monotonic()
         log = AnalysisLog(data)
+        claimed = await anyio.to_thread.run_sync(self._start, data, caller, log, started)
+        if isinstance(claimed, AnalysisOutcome):
+            return claimed
+        run = None
+        if claimed.outcome is None:
+            step = time.monotonic()
+            try:
+                run = await extract_with_retries(
+                    self.context.extractor,
+                    claimed.files,
+                    data.declared_type,
+                    analysis_id=str(claimed.analysis.id),
+                )
+            except Exception as ex:
+                await anyio.to_thread.run_sync(self._abort, claimed, log, started, ex)
+                raise
+            log.step("extraction", step)
+            log.attempts = run.attempts
+        return await anyio.to_thread.run_sync(self._complete, claimed, run, data, caller, log, started)
+
+    def _start(
+        self,
+        data: AnalyzeRequestSchema,
+        caller: AuthUser,
+        log: "AnalysisLog",
+        started: float,
+    ) -> "AnalysisOutcome | ClaimedAnalysis":
+        """Return a stored or re-evaluated outcome, or claim the analysis and read its files for the provider."""
         analysis = self.repository.get(data.analysis_id)
         if analysis is None or analysis.created_by != caller.username:
             raise AnalysisNotFoundException(data.analysis_id)
@@ -328,24 +369,48 @@ class DocumentAnalysisService:
             raise AnalysisInProgressException(analysis.id)
         analysis = self.repository.get(analysis.id)
 
+        claimed = ClaimedAnalysis(analysis, now, stale_before, entity, siblings)
         try:
-            outcome = self._run(analysis, data, entity, siblings, log)
+            claimed.files, claimed.outcome = self._read_files(analysis, data, log)
+        except Exception as ex:
+            self._abort(claimed, log, started, ex)
+            raise
+        self.repository.release_connection()
+        return claimed
+
+    def _complete(
+        self,
+        claimed: "ClaimedAnalysis",
+        run: ExtractionRun | None,
+        data: AnalyzeRequestSchema,
+        caller: AuthUser,
+        log: "AnalysisLog",
+        started: float,
+    ) -> AnalysisOutcome:
+        """Validate and store the outcome of the run while it still owns its claim."""
+        analysis = claimed.analysis
+        try:
+            outcome = claimed.outcome or self._outcome(analysis, run, data, claimed, log)
             step = time.monotonic()
-            stored = self.repository.finish(analysis, now)
+            stored = self.repository.finish(analysis, claimed.claimed_at)
             log.step("persist", step)
         except Exception as ex:
-            self.repository.release(analysis.id, now)
-            log.emit(started, "error", getattr(ex, "status_code", 500))
+            self._abort(claimed, log, started, ex)
             raise
         if not stored:
             logger.warning("Analysis %s lost its claim while running; the newer state is kept", analysis.id)
             current = self.repository.get(analysis.id)
+            stale_before = claimed.stale_before
             settled = self._settled(current, stale_before, caller, log, started) if current is not None else None
             if settled is not None:
                 return settled
             raise AnalysisInProgressException(analysis.id)
         log.emit(started, analysis.status, outcome.status_code)
         return respond(outcome, caller.role, analysis.status, analysis.reason)
+
+    def _abort(self, claimed: "ClaimedAnalysis", log: "AnalysisLog", started: float, error: Exception) -> None:
+        self.repository.release(claimed.analysis.id, claimed.claimed_at)
+        log.emit(started, "error", getattr(error, "status_code", 500))
 
     def _reevaluate(
         self,
@@ -453,14 +518,13 @@ class DocumentAnalysisService:
             newest[related.declared_type] = analyzed_at
         return siblings
 
-    def _run(
+    def _read_files(
         self,
         analysis: DocumentAnalysis,
         data: AnalyzeRequestSchema,
-        entity: dict[str, Any] | None,
-        siblings: dict[str, Level1Result],
         log: "AnalysisLog",
-    ) -> AnalysisOutcome:
+    ) -> tuple[list[ExtractionFile], AnalysisOutcome | None]:
+        """Download the files and run the quality gate; return them, or the stored rejection of a bad image."""
         step = time.monotonic()
         files = []
         stored_files = []
@@ -482,31 +546,28 @@ class DocumentAnalysisService:
             quality = self.context.quality_gate.check(file.data, file.mime_type, data.declared_type)
             if quality.reasons:
                 log.step("quality", step)
-                return self._store_rejection(analysis, quality.reasons[0], [], None)
+                return [], self._store_rejection(analysis, quality.reasons[0], [], None)
             checked.append(ExtractionFile(quality.data, file.mime_type))
         log.step("quality", step)
+        return checked, None
 
-        step = time.monotonic()
-        run = anyio.from_thread.run(
-            partial(
-                extract_with_retries,
-                self.context.extractor,
-                checked,
-                data.declared_type,
-                analysis_id=str(analysis.id),
-            ),
-        )
-        log.step("extraction", step)
-        log.attempts = run.attempts
+    def _outcome(
+        self,
+        analysis: DocumentAnalysis,
+        run: ExtractionRun,
+        data: AnalyzeRequestSchema,
+        claimed: "ClaimedAnalysis",
+        log: "AnalysisLog",
+    ) -> AnalysisOutcome:
+        """Store the failure of *run*, or validate its result for the form."""
         if run.error is not None:
             return self._store_failure(analysis, run, log)
-
         step = time.monotonic()
         result = run.result
         level1 = validate_level1(result, data.declared_type)
         analysis.detected_type = result.detected_type
         _store_usage(analysis, run, result.model_version)
-        outcome = self._apply_validation(analysis, data, level1, result, entity, siblings)
+        outcome = self._apply_validation(analysis, data, level1, result, claimed.entity, claimed.siblings)
         log.step("validation", step)
         return outcome
 
