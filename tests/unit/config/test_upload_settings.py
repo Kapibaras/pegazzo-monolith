@@ -54,6 +54,18 @@ class TestUploadSettingsFromEnv:
 
         assert uploads.MAX_DOCUMENT_BYTES == 4096
 
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("UPLOAD_MAX_DOCUMENT_BYTES", "15MB"),
+            ("AI_MAX_DOCUMENT_BYTES", "15MB"),
+            ("UPLOAD_MAX_IMAGE_BYTES", "1.5"),
+        ],
+    )
+    def test_invalid_value_names_the_variable(self, load_uploads, name, value):
+        with pytest.raises(ValueError, match=f"{name} must be an integer \\(got '{value}'\\)"):
+            load_uploads(**{name: value})
+
     def test_new_variable_wins_over_the_legacy_one(self, load_uploads):
         uploads = load_uploads(UPLOAD_MAX_DOCUMENT_BYTES="2048", AI_MAX_DOCUMENT_BYTES="4096")
 

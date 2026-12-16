@@ -17,6 +17,17 @@ def _require_env(key: str, fallback: str | None = None) -> str:
     raise ValueError(f"{key} environment variable is required")
 
 
+def _int_env(*keys: str, default: int) -> int:
+    for key in keys:
+        raw = os.getenv(key)
+        if raw:
+            try:
+                return int(raw)
+            except ValueError:
+                raise ValueError(f"{key} must be an integer (got {raw!r})") from None
+    return default
+
+
 DATABASE_URL = _require_env("DATABASE_URL", "sqlite:///./dev.db")
 CORS_ORIGINS: list[str] = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
 
@@ -45,10 +56,8 @@ class R2:
 class UPLOADS:
     """Upload size limits shared by the upload URLs, the confirmation checks and the extraction service."""
 
-    MAX_DOCUMENT_BYTES: int = int(
-        os.getenv("UPLOAD_MAX_DOCUMENT_BYTES") or os.getenv("AI_MAX_DOCUMENT_BYTES") or "15728640",
-    )
-    MAX_IMAGE_BYTES: int = int(os.getenv("UPLOAD_MAX_IMAGE_BYTES") or "10485760")
+    MAX_DOCUMENT_BYTES: int = _int_env("UPLOAD_MAX_DOCUMENT_BYTES", "AI_MAX_DOCUMENT_BYTES", default=15728640)
+    MAX_IMAGE_BYTES: int = _int_env("UPLOAD_MAX_IMAGE_BYTES", default=10485760)
 
 
 class CELERY:
