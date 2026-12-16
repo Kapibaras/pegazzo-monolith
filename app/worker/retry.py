@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import time
 
-from app.documents.extraction.errors import ProviderUnavailableError
+from app.errors.provider import ProviderUnavailableError
 
 logger = logging.getLogger(__name__)
 

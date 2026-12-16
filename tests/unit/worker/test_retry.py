@@ -1,5 +1,7 @@
 """Tests for the retry policy helper."""
 
+import subprocess
+import sys
 from unittest.mock import patch
 
 import pytest
@@ -148,3 +150,12 @@ class TestSingleErrorClass:
         with patch("app.worker.retry.time.sleep"):
             assert with_retries(flaky) == "ok"
         assert ProviderUnavailableError is errors.ProviderUnavailableError
+
+    def test_worker_retry_does_not_load_the_provider_stack(self):
+        code = (
+            "import sys, app.worker.retry; "
+            "loaded = [m for m in sys.modules if m.startswith(('google.genai', 'pypdf', 'app.documents'))]; "
+            "print(','.join(loaded))"
+        )
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+        assert result.stdout.strip() == ""
