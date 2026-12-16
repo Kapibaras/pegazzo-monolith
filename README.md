@@ -201,7 +201,7 @@ Files are uploaded by the browser directly to R2 with a presigned PUT; the API n
 | `UPLOAD_MAX_DOCUMENT_BYTES` | Max size of a document (`pdf`, `jpeg`, `png`, `webp`): document uploads, analysis uploads and the extraction service | `15728640` (15 MB) | Local `.env` · Dokploy → API service |
 | `UPLOAD_MAX_IMAGE_BYTES` | Max size of an image (`jpeg`, `png`, `webp`) | `10485760` (10 MB) | Local `.env` · Dokploy → API service |
 
-Both must be `> 0`; the API fails at startup otherwise. **Transition:** while `UPLOAD_MAX_DOCUMENT_BYTES` is not set, the API reads the former `AI_MAX_DOCUMENT_BYTES` and logs a warning at startup, so deploying does not change the effective limit. Rename the variable in Dokploy and remove the old one.
+Both must be whole numbers of bytes `> 0`. A value that is not an integer (for example `15MB`) stops the API and the worker on import with an error naming the variable; a value `<= 0` stops the API at startup. **Transition:** while `UPLOAD_MAX_DOCUMENT_BYTES` is not set, the API reads the former `AI_MAX_DOCUMENT_BYTES` and logs a warning at startup, so deploying does not change the effective limit. Rename the variable in Dokploy and remove the old one.
 
 ### Before signing
 
@@ -219,10 +219,10 @@ The presigned PUT signs `Content-Type` and `Content-Length`, so the client must 
 `POST /pegazzo/management/documents`, the image endpoints (`/images/cars/{id}/agency-image`, `/images/cars/{id}/photos`, `/images/drivers/{id}/photo`) and the image fields of `PATCH /management/cars/{id}` (`agencyImage`, `photos`) and `PATCH /management/drivers/{id}` (`photo`) check every file the entity does not reference yet (`app/services/uploads.py`):
 
 1. The key or URL must be the one issued by the upload URL for **that entity**: `{entity_type}/{entity_id}/{uuid}.{ext}`, and images must be under our public bucket URL (`R2_PUBLIC_URL`). Anything else (another entity, a `tmp/analysis/` key, an external URL) → `400 invalid_upload_reference`.
-2. A document key already used by another document → `409 document_key_in_use`.
-3. The object must exist (`400 uploaded_file_missing`), be non-empty (`empty_file`), within the limit (`file_too_large`) and have an allowed content type matching the extension of its key (`uploaded_file_mismatch`). On any of these the object is **deleted** before answering `400`.
+2. A document key already used by another document → `409 document_key_in_use`. The unique constraint `uq_document_url` gives the same answer when two confirmations of one key race.
+3. The object must exist (`400 uploaded_file_missing`), be non-empty (`empty_file`), within the limit (`file_too_large`) and have an allowed content type matching the extension of its key (`uploaded_file_mismatch`). On any of these the object is **deleted** before answering `400`. If the storage cannot be reached for this check → `503 storage_unavailable` (nothing is deleted or stored).
 
-URLs the entity already has are not checked again (for example images copied from another car). Existing objects are not checked retroactively.
+URLs the entity already has **in the same slot** are not checked again (for example images copied from another car); an image moved to another slot (agency image ↔ photos) is checked like a new one. On `PATCH` car and driver the check runs after the other validations, so a request rejected for another reason never touches the bucket. Existing objects are not checked retroactively.
 
 The promotion of an analysis (`promote_analyses`) compares the stored size and content type with the values declared at upload for every promoted file (analyzed, evidence-only and manual entry) → `400 uploaded_file_mismatch`; the temporary file is left to the 24 h cleanup, as for the other promotion errors.
 

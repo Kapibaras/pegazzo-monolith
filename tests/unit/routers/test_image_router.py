@@ -101,6 +101,7 @@ class TestImageRouter:
         )
         assert response.status_code == 400
         assert "not allowed" in response.json()["detail"]
+        assert response.json()["code"] == "unsupported_content_type"
 
     def test_request_upload_url_car_not_found(self, authorized_client):
         response = authorized_client.post(
