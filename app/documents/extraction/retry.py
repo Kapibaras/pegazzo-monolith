@@ -9,7 +9,8 @@ from typing import Any
 from app.config import AI
 from app.config.constants import ExtractionConfig
 from app.documents.extraction.base import DocumentExtractor, ExtractionFile, ExtractionOptions, ExtractionResult
-from app.documents.extraction.errors import CallOutcome, ExtractionError, ProviderUnavailableError
+from app.documents.extraction.breaker import Breaker, provider_breaker
+from app.documents.extraction.errors import CallOutcome, ExtractionError, ProviderErrorClass, ProviderUnavailableError
 from app.documents.extraction.gemini import estimate_cost
 from app.documents.extraction.pages import prepare_files
 
@@ -31,6 +32,7 @@ class ExtractionRun:
 
 
 UNKNOWN_USAGE_OUTCOMES = frozenset({CallOutcome.TIMEOUT, CallOutcome.CONNECTION})
+BREAKER_ERROR_CLASSES = frozenset({ProviderErrorClass.QUOTA_OR_BILLING, ProviderErrorClass.CONFIGURATION})
 
 
 def call_record(
@@ -93,6 +95,7 @@ async def extract_with_retries(
     budget_seconds: float | None = None,
     timeout_seconds: float | None = None,
     semaphore: asyncio.Semaphore | None = None,
+    breaker: Breaker | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> ExtractionRun:
@@ -104,6 +107,7 @@ async def extract_with_retries(
     budget = budget_seconds or AI.RETRY_BUDGET_SECONDS
     timeout = timeout_seconds or AI.GEMINI_TIMEOUT_SECONDS
     semaphore = semaphore or provider_semaphore()
+    breaker = breaker or provider_breaker()
     minimum = ExtractionConfig.MIN_ATTEMPT_SECONDS
     started = clock()
     attempts = 0
@@ -131,6 +135,9 @@ async def extract_with_retries(
         prepared = tuple(await asyncio.to_thread(prepare_files, files, declared_type))
     except ExtractionError as ex:
         return finish(None, ex)
+    if await breaker.is_open():
+        msg = "Provider calls are paused after a service failure"
+        return finish(None, ExtractionError(msg, error_class=ProviderErrorClass.CIRCUIT_OPEN))
 
     while attempts < ExtractionConfig.MAX_ATTEMPTS and remaining() >= minimum:
         try:
@@ -154,6 +161,8 @@ async def extract_with_retries(
             calls.append(call_record(attempts, call_at, int((clock() - call_started) * 1000), None, ex))
         except ExtractionError as ex:
             calls.append(call_record(attempts, call_at, int((clock() - call_started) * 1000), None, ex))
+            if ex.error_class in BREAKER_ERROR_CLASSES:
+                await breaker.trip(f"{ex.error_class}: {ex.provider_reason or ex.status_code}")
             input_tokens += ex.input_tokens
             output_tokens += ex.output_tokens
             cost += estimate_cost(ex.input_tokens, ex.output_tokens)

@@ -52,6 +52,12 @@ FAILURE_RESPONSES: dict[ProviderErrorClass, FailureResponse] = {
         "The document analysis service is not available",
         alert="ai_provider_configuration",
     ),
+    ProviderErrorClass.CIRCUIT_OPEN: FailureResponse(
+        AnalysisStatus.FAILED,
+        DocumentErrorReason.AI_SERVICE_UNAVAILABLE,
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "The document analysis service is not available",
+    ),
     ProviderErrorClass.OUTPUT_LIMIT: FailureResponse(
         AnalysisStatus.FAILED,
         DocumentErrorReason.EXTRACTION_FAILED,

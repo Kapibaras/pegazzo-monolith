@@ -85,7 +85,9 @@ from app.storage import r2
 from app.utils.logging_config import logger
 
 TMP_PREFIX = "tmp/analysis"
-NOT_CHARGED_ERROR_CLASSES = frozenset({ProviderErrorClass.QUOTA_OR_BILLING, ProviderErrorClass.CONFIGURATION})
+NOT_CHARGED_ERROR_CLASSES = frozenset(
+    {ProviderErrorClass.QUOTA_OR_BILLING, ProviderErrorClass.CONFIGURATION, ProviderErrorClass.CIRCUIT_OPEN},
+)
 
 
 def temp_key(analysis_id: uuid.UUID, index: int, content_type: str) -> str:

@@ -888,6 +888,33 @@ class TestRetriesEndToEnd:
         assert [o.attempt for o in extractor.options] == [1, 2]
         assert authorized_client.document_analysis_repo.analyses[analysis.id].attempts == 1
 
+    def test_billing_failure_pauses_the_provider_for_the_next_analyses(self, authorized_client, breaker):
+        class BillingExtractor:
+            def __init__(self):
+                self.calls = 0
+
+            async def extract(self, _files, _declared_type, _options=None):
+                self.calls += 1
+                msg = "Provider quota or billing (429)"
+                raise ExtractionError(msg, 429, ProviderErrorClass.QUOTA_OR_BILLING)
+
+        extractor = BillingExtractor()
+        app.dependency_overrides[get_document_extractor] = lambda: extractor
+        first = _analysis(authorized_client)
+        second = _analysis(authorized_client)
+
+        responses = [authorized_client.post(URL, json=_body(a)) for a in (first, second)]
+
+        assert [r.status_code for r in responses] == [503, 503]
+        assert {r.json()["code"] for r in responses} == {"ai_service_unavailable"}
+        assert extractor.calls == 1
+        assert breaker.opened is True
+        repo = authorized_client.document_analysis_repo
+        assert [(repo.analyses[a.id].status, repo.analyses[a.id].attempts) for a in (first, second)] == [
+            (AnalysisStatus.FAILED.value, 0),
+            (AnalysisStatus.FAILED.value, 0),
+        ]
+
 
 @pytest.mark.usefixtures("storage")
 class TestLogging:

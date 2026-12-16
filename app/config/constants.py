@@ -32,6 +32,8 @@ class ExtractionConfig:
     MIN_ATTEMPT_SECONDS = 10.0
     MAX_ATTEMPTS = 3
     RETRY_WAITS = (1.0, 2.0)
+    BREAKER_OPEN_SECONDS = 300
+    BREAKER_REDIS_TIMEOUT_SECONDS = 1.0
 
 
 class AnalysisConfig:

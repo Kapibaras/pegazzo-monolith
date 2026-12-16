@@ -69,7 +69,7 @@ def _unavailable(code=503, retry_after=None, tokens=0):
     return error
 
 
-def _run(clock, steps, *, budget=55, timeout=30, semaphore=None):
+def _run(clock, steps, *, budget=55, timeout=30, semaphore=None, breaker=None):
     extractor = ScriptedExtractor(clock, steps)
 
     async def go():
@@ -81,6 +81,7 @@ def _run(clock, steps, *, budget=55, timeout=30, semaphore=None):
             budget_seconds=budget,
             timeout_seconds=timeout,
             semaphore=semaphore or asyncio.Semaphore(4),
+            breaker=breaker,
             clock=clock,
             sleep=clock.sleep,
         )
@@ -108,6 +109,36 @@ class TestPreparation:
 
         assert run.error is unreadable
         assert run.attempts == 0
+        assert extractor.options == []
+
+
+class TestBreaker:
+    """Failures that affect every analysis pause provider calls for everyone."""
+
+    @pytest.mark.parametrize("error_class", [ProviderErrorClass.QUOTA_OR_BILLING, ProviderErrorClass.CONFIGURATION])
+    def test_service_failure_opens_the_breaker(self, breaker, error_class):
+        failure = ExtractionError("down", status_code=429, error_class=error_class)
+
+        run, _ = _run(Clock(), [(1, failure)], breaker=breaker)
+
+        assert run.error is failure
+        assert breaker.reasons == [f"{error_class}: 429"]
+
+    def test_document_failures_do_not_open_it(self, breaker):
+        blocked = ExtractionError("blocked", error_class=ProviderErrorClass.CONTENT_BLOCKED)
+
+        _run(Clock(), [(1, _unavailable()), (1, blocked)], breaker=breaker)
+
+        assert breaker.opened is False
+
+    def test_open_breaker_skips_the_provider(self, breaker):
+        breaker.opened = True
+
+        run, extractor = _run(Clock(), [], breaker=breaker)
+
+        assert run.error.error_class is ProviderErrorClass.CIRCUIT_OPEN
+        assert run.attempts == 0
+        assert run.calls == []
         assert extractor.options == []
 
 

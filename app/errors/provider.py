@@ -10,6 +10,7 @@ class ProviderErrorClass(StrEnum):
     INPUT = "input"
     CONTENT_BLOCKED = "content_blocked"
     OUTPUT_LIMIT = "output_limit"
+    CIRCUIT_OPEN = "circuit_open"
 
 
 class CallOutcome(StrEnum):

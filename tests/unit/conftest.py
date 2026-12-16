@@ -51,6 +51,28 @@ def disable_metrics_listener(monkeypatch):
     )
 
 
+class MemoryBreaker:
+    """In-memory provider breaker."""
+
+    def __init__(self):
+        self.opened = False
+        self.reasons = []
+
+    async def is_open(self):
+        return self.opened
+
+    async def trip(self, reason):
+        self.opened = True
+        self.reasons.append(reason)
+
+
+@pytest.fixture(autouse=True)
+def breaker():
+    memory = MemoryBreaker()
+    with patch("app.documents.extraction.retry.provider_breaker", return_value=memory):
+        yield memory
+
+
 @pytest.fixture(autouse=True)
 def reset_r2_client():
     r2.build_client.cache_clear()
