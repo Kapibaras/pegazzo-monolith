@@ -771,6 +771,98 @@ class TestRegistrationContext:
 
 
 @pytest.mark.usefixtures("storage")
+class TestNewContext:
+    """A stored result is validated again, without the provider, when the request brings another context."""
+
+    def _card(self, client, vin=VIN):
+        return _analysis(
+            client,
+            status=AnalysisStatus.ANALYZED.value,
+            analyzed_at=datetime.now(UTC),
+            result={
+                "status_code": 200,
+                "body": {},
+                "level1": _stored_level1({**CIRCULATION_CARD, "vin": vin}, "circulation_card"),
+            },
+        )
+
+    def test_a_new_related_document_is_cross_checked(self, authorized_client, provider):
+        policy = _analysis(authorized_client, "insurance_policy")
+        provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
+        assert authorized_client.post(URL, json=_body(policy)).status_code == 200
+        card = self._card(authorized_client)
+
+        response = authorized_client.post(URL, json=_body(policy, related_analysis_ids=[str(card.id)]))
+
+        assert response.status_code == 422
+        assert (response.json()["reason"], response.json()["fields"]) == ("cross_check_conflict", ["vin"])
+        assert len(provider["calls"]) == 1
+        stored = authorized_client.document_analysis_repo.analyses[policy.id]
+        assert stored.result["context"]["related_analysis_ids"] == [str(card.id)]
+        assert stored.attempts == 1
+
+    def test_a_conflict_is_cleared_when_the_related_document_is_fixed(self, authorized_client, provider):
+        wrong_card = self._card(authorized_client)
+        policy = _analysis(authorized_client, "insurance_policy")
+        provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
+        first = authorized_client.post(URL, json=_body(policy, related_analysis_ids=[str(wrong_card.id)]))
+        assert first.json()["reason"] == "cross_check_conflict"
+        fixed_card = self._card(authorized_client, vin=INSURANCE_POLICY["vin"])
+
+        response = authorized_client.post(URL, json=_body(policy, related_analysis_ids=[str(fixed_card.id)]))
+
+        assert response.status_code == 200
+        assert len(provider["calls"]) == 1
+        assert authorized_client.document_analysis_repo.analyses[policy.id].status == AnalysisStatus.ANALYZED.value
+
+    def test_the_same_context_returns_the_stored_result(self, authorized_client, provider):
+        card = self._card(authorized_client)
+        policy = _analysis(authorized_client, "insurance_policy")
+        provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
+        body = _body(policy, related_analysis_ids=[str(card.id)])
+        first = authorized_client.post(URL, json=body)
+
+        with patch("app.services.document_analysis.validate_level2") as level2:
+            again = authorized_client.post(URL, json=body)
+
+        assert again.json() == first.json()
+        level2.assert_not_called()
+
+    def test_a_rejection_of_the_document_itself_stays_final(self, authorized_client, provider):
+        policy = _analysis(
+            authorized_client,
+            "insurance_policy",
+            status=AnalysisStatus.REJECTED.value,
+            reason="wrong_document",
+            result={"status_code": 422, "body": {"reason": "wrong_document"}, "level1": {"fields": {}, "reasons": []}},
+        )
+        card = self._card(authorized_client)
+
+        response = authorized_client.post(URL, json=_body(policy, related_analysis_ids=[str(card.id)]))
+
+        assert response.status_code == 422
+        assert response.json()["reason"] == "wrong_document"
+        assert provider["calls"] == []
+
+    def test_an_analysis_consumed_meanwhile_is_not_overwritten(self, authorized_client, provider):
+        policy = _analysis(authorized_client, "insurance_policy")
+        provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
+        authorized_client.post(URL, json=_body(policy))
+        card = self._card(authorized_client)
+        repo = authorized_client.document_analysis_repo
+
+        def consumed_meanwhile(stored, _expected):
+            stored.status = AnalysisStatus.CONSUMED.value
+            return False
+
+        with patch.object(repo, "store_reevaluation", side_effect=consumed_meanwhile):
+            response = authorized_client.post(URL, json=_body(policy, related_analysis_ids=[str(card.id)]))
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "analysis_consumed"
+
+
+@pytest.mark.usefixtures("storage")
 class TestRetriesEndToEnd:
     """The real retry helper with a fake extractor."""
 

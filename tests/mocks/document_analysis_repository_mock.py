@@ -51,6 +51,11 @@ class DocumentAnalysisRepositoryMock:
         self.analyses[analysis.id] = analysis
         return True
 
+    def store_reevaluation(self, analysis: DocumentAnalysis, _expected_status: str) -> bool:
+        """Store the re-evaluated result."""
+        self.analyses[analysis.id] = analysis
+        return True
+
     def release(self, analysis_id: UUID, claimed_at: datetime) -> None:
         """Undo a claim: back to uploaded with the run refunded."""
         analysis = self.analyses.get(analysis_id)

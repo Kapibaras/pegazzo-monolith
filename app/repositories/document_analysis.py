@@ -102,6 +102,27 @@ class DocumentAnalysisRepository(DBRepository):
             raise DBOperationError("Error updating document analysis in the database") from ex
         return True
 
+    def store_reevaluation(self, analysis: DocumentAnalysis, expected_status: str) -> bool:
+        """Commit a re-evaluated result only while the analysis is still *expected_status*; return whether stored."""
+        try:
+            with self.db.no_autoflush:
+                matched = (
+                    self.db.query(DocumentAnalysis)
+                    .filter(DocumentAnalysis.id == analysis.id, DocumentAnalysis.status == expected_status)
+                    .update({DocumentAnalysis.attempts: DocumentAnalysis.attempts}, synchronize_session=False)
+                )
+            if matched != 1:
+                self.db.rollback()
+                return False
+            self.db.add(analysis)
+            self.db.commit()
+            self.db.refresh(analysis)
+        except Exception as ex:
+            self.db.rollback()
+            logger.error("Error saving document analysis %s: %s", analysis.id, ex)
+            raise DBOperationError("Error updating document analysis in the database") from ex
+        return True
+
     def release(self, analysis_id: UUID, claimed_at: datetime) -> None:
         """Undo a claim whose run did not finish: back to ``uploaded`` with the run refunded (best effort, never raises)."""
         try:

@@ -231,6 +231,23 @@ class TestAnalysisClaim:
         assert repo.finish(analysis, claimed_at) is False
         assert repo.get(analysis.id).status == status
 
+    def test_store_reevaluation_only_while_the_status_is_unchanged(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new(status="analyzed"))
+        analysis.status = "rejected"
+
+        assert repo.store_reevaluation(analysis, "analyzed") is True
+        assert repo.get(analysis.id).status == "rejected"
+
+        other = sessionmaker(bind=analysis_db.get_bind())()
+        other.get(DocumentAnalysis, analysis.id).status = "consumed"
+        other.commit()
+        analysis = repo.get(analysis.id)
+        analysis.status = "analyzed"
+
+        assert repo.store_reevaluation(analysis, "rejected") is False
+        assert repo.get(analysis.id).status == "consumed"
+
     def test_release_refunds_the_run(self, analysis_db):
         repo = DocumentAnalysisRepository(analysis_db)
         analysis, claimed_at = self._claimed(repo)
@@ -258,14 +275,18 @@ class TestAnalysisClaim:
 
         assert db.rollback.call_count == 2
 
-    @pytest.mark.parametrize("method", ["claim", "finish"])
+    @pytest.mark.parametrize("method", ["claim", "finish", "store_reevaluation"])
     def test_failures_roll_back(self, method):
         db = Mock(spec=Session)
         db.commit.side_effect = RuntimeError("db down")
         db.query.return_value.filter.return_value.update.return_value = 1
         repo = DocumentAnalysisRepository(db)
         now = datetime.now(UTC)
-        args = (uuid.uuid4(), now, now, 3) if method == "claim" else (_new(), now)
+        args = {
+            "claim": (uuid.uuid4(), now, now, 3),
+            "finish": (_new(), now),
+            "store_reevaluation": (_new(), "analyzed"),
+        }[method]
 
         with pytest.raises(DBOperationError):
             getattr(repo, method)(*args)

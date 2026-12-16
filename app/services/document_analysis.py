@@ -24,7 +24,7 @@ from app.documents.analysis import (
     success_body,
     unavailable_body,
 )
-from app.documents.extraction import DocumentExtractor, ExtractionFile
+from app.documents.extraction import DocumentExtractor, ExtractionFile, ExtractionResult
 from app.documents.extraction.classifier import classify_provider_error
 from app.documents.extraction.errors import ProviderErrorClass
 from app.documents.extraction.retry import ExtractionRun, extract_with_retries
@@ -47,6 +47,8 @@ from app.enum.document import (
     AnalysisStatus,
     DocumentAnalysisStatus,
     DocumentCategory,
+    ExpirySource,
+    RejectionReason,
 )
 from app.errors.document import InvalidContentTypeException
 from app.errors.document_analysis import (
@@ -193,6 +195,40 @@ def _store_usage(analysis: DocumentAnalysis, run: ExtractionRun, model_version: 
     analysis.analyzed_at = datetime.now(UTC)
 
 
+def context_fingerprint(data: AnalyzeRequestSchema) -> dict[str, Any]:
+    """Return what a level-2 result depends on besides the document: the form, the entity and the related analyses."""
+    related = sorted({str(i) for i in data.related_analysis_ids if i != data.analysis_id})
+    return {"entity_type": data.entity_type.value, "entity_id": data.entity_id, "related_analysis_ids": related}
+
+
+def _reevaluable(analysis: DocumentAnalysis, data: AnalyzeRequestSchema) -> bool:
+    """Whether a stored result was validated for another context and only depends on it (never the document)."""
+    result = analysis.result or {}
+    if result.get("level1") is None or result.get("context") == context_fingerprint(data):
+        return False
+    if analysis.status == AnalysisStatus.ANALYZED.value:
+        return True
+    return analysis.status == AnalysisStatus.REJECTED.value and analysis.reason == RejectionReason.CROSS_CHECK_CONFLICT
+
+
+def _stored_extraction(analysis: DocumentAnalysis) -> ExtractionResult:
+    """Rebuild the parts of the extraction that level 2 reads (type, expiry source, unreadable fields)."""
+    result = analysis.result
+    return ExtractionResult(
+        detected_type=analysis.detected_type,
+        issuing_state=None,
+        expiry_source=ExpirySource(result.get("expiry_source", ExpirySource.NONE.value)),
+        fields={},
+        unreadable_fields=list(result.get("unreadable_fields", [])),
+        model_version=analysis.model_version or "",
+        input_tokens=0,
+        output_tokens=0,
+        estimated_cost=0.0,
+        duration_ms=0,
+        pages_sent=0,
+    )
+
+
 class AnalysisLog:
     """One structured log line per analysis request; never extracted values, file contents or URLs."""
 
@@ -267,6 +303,9 @@ class DocumentAnalysisService:
             raise AnalysisNotFoundException(data.analysis_id)
         self._check_request(analysis, data)
 
+        if _reevaluable(analysis, data):
+            return self._reevaluate(analysis, data, caller, log, started)
+
         now = datetime.now(UTC)
         stale_before = now - timedelta(seconds=AnalysisConfig.CLAIM_STALE_SECONDS)
         settled = self._settled(analysis, stale_before, caller, log, started)
@@ -304,6 +343,31 @@ class DocumentAnalysisService:
                 return settled
             raise AnalysisInProgressException(analysis.id)
         log.emit(started, analysis.status, outcome.status_code)
+        return respond(outcome, caller.role, analysis.status, analysis.reason)
+
+    def _reevaluate(
+        self,
+        analysis: DocumentAnalysis,
+        data: AnalyzeRequestSchema,
+        caller: AuthUser,
+        log: "AnalysisLog",
+        started: float,
+    ) -> AnalysisOutcome:
+        """Validate the stored level 1 again with the context of this request, without calling the provider."""
+        expected_status = analysis.status
+        entity = self._entity(data)
+        siblings = self._siblings(data, caller)
+        level1 = Level1Result.from_dict(analysis.result["level1"])
+        extraction = _stored_extraction(analysis)
+        outcome = self._apply_validation(analysis, data, level1, extraction, entity, siblings)
+        if not self.repository.store_reevaluation(analysis, expected_status):
+            current = self.repository.get(analysis.id)
+            if current is None:
+                raise AnalysisNotFoundException(data.analysis_id)
+            if current.status == AnalysisStatus.CONSUMED.value:
+                raise AnalysisConsumedException(analysis.id)
+            raise AnalysisInProgressException(analysis.id)
+        log.emit(started, "reevaluated", outcome.status_code)
         return respond(outcome, caller.role, analysis.status, analysis.reason)
 
     @staticmethod
@@ -438,28 +502,45 @@ class DocumentAnalysisService:
         step = time.monotonic()
         result = run.result
         level1 = validate_level1(result, data.declared_type)
+        analysis.detected_type = result.detected_type
+        _store_usage(analysis, run, result.model_version)
+        outcome = self._apply_validation(analysis, data, level1, result, entity, siblings)
+        log.step("validation", step)
+        return outcome
+
+    def _apply_validation(
+        self,
+        analysis: DocumentAnalysis,
+        data: AnalyzeRequestSchema,
+        level1: Level1Result,
+        extraction: ExtractionResult,
+        entity: dict[str, Any] | None,
+        siblings: dict[str, Level1Result],
+    ) -> AnalysisOutcome:
+        """Run level 2 for the context of *data* and store its outcome, level 1 and the context in the analysis."""
         validation = validate_level2(
             level1,
-            result,
+            extraction,
             data.declared_type,
             entity_type=data.entity_type.value,
             siblings=siblings,
             entity=entity,
             insurer_catalog=self.context.insurer_catalog(),
         )
-        log.step("validation", step)
-
-        analysis.detected_type = result.detected_type
         analysis.extracted_fields = validation.to_dict()["fields"]
-        _store_usage(analysis, run, result.model_version)
-        stored = {"unreadable_fields": result.unreadable_fields, "level1": level1.to_dict()}
+        stored = {
+            "unreadable_fields": extraction.unreadable_fields,
+            "expiry_source": extraction.expiry_source.value,
+            "level1": level1.to_dict(),
+            "context": context_fingerprint(data),
+        }
         if validation.acceptable:
             analysis.status = AnalysisStatus.ANALYZED.value
             analysis.reason = None
             analysis.prefill = {**validation.prefill, "expiry_date": validation.expiry_date}
             outcome = AnalysisOutcome(
                 200,
-                success_body(str(analysis.id), data.declared_type, result.detected_type, validation),
+                success_body(str(analysis.id), data.declared_type, analysis.detected_type, validation),
             )
         else:
             analysis.status = AnalysisStatus.REJECTED.value
