@@ -261,30 +261,11 @@ class DocumentAnalysisService:
             raise AnalysisNotFoundException(data.analysis_id)
         self._check_request(analysis, data)
 
-        if analysis.status == AnalysisStatus.CONSUMED.value:
-            raise AnalysisConsumedException(analysis.id)
-        if analysis.status in {AnalysisStatus.ANALYZED.value, AnalysisStatus.REJECTED.value} and analysis.result:
-            outcome = AnalysisOutcome(analysis.result["status_code"], analysis.result["body"])
-            log.emit(started, "stored", outcome.status_code)
-            return respond(outcome, caller.role, analysis.status, analysis.reason)
-
         now = datetime.now(UTC)
         stale_before = now - timedelta(seconds=AnalysisConfig.CLAIM_STALE_SECONDS)
-        in_progress = analysis.status == AnalysisStatus.ANALYZING.value and (
-            analysis.analysis_started_at is None or _as_utc(analysis.analysis_started_at) >= stale_before
-        )
-        if in_progress:
-            raise AnalysisInProgressException(analysis.id)
-        if analysis.status == AnalysisStatus.FAILED.value and (analysis.attempts or 0) >= AI.MAX_ANALYSIS_RUNS:
-            outcome = AnalysisOutcome(
-                409,
-                unavailable_body(
-                    AnalysisErrorCode.ANALYSIS_ATTEMPTS_EXCEEDED,
-                    "The document could not be analyzed after several tries; upload it again",
-                ),
-            )
-            log.emit(started, "attempts_exceeded", outcome.status_code)
-            return respond(outcome, caller.role, analysis.status, analysis.reason)
+        settled = self._settled(analysis, stale_before, caller, log, started)
+        if settled is not None:
+            return settled
 
         step = time.monotonic()
         self._check_files(analysis)
@@ -292,7 +273,11 @@ class DocumentAnalysisService:
         siblings = self._siblings(data, caller)
         log.step("preconditions", step)
 
-        if not self.repository.claim(analysis.id, now, stale_before):
+        if not self.repository.claim(analysis.id, now, stale_before, AI.MAX_ANALYSIS_RUNS):
+            current = self.repository.get(analysis.id)
+            settled = self._settled(current, stale_before, caller, log, started) if current is not None else None
+            if settled is not None:
+                return settled
             raise AnalysisInProgressException(analysis.id)
         analysis = self.repository.get(analysis.id)
 
@@ -306,6 +291,37 @@ class DocumentAnalysisService:
             raise
         log.emit(started, analysis.status, outcome.status_code)
         return respond(outcome, caller.role, analysis.status, analysis.reason)
+
+    @staticmethod
+    def _settled(
+        analysis: DocumentAnalysis,
+        stale_before: datetime,
+        caller: AuthUser,
+        log: "AnalysisLog",
+        started: float,
+    ) -> AnalysisOutcome | None:
+        """Return the answer of an analysis that must not run now (stored, capped), raise if it cannot, else ``None``."""
+        if analysis.status == AnalysisStatus.CONSUMED.value:
+            raise AnalysisConsumedException(analysis.id)
+        if analysis.status in {AnalysisStatus.ANALYZED.value, AnalysisStatus.REJECTED.value} and analysis.result:
+            outcome = AnalysisOutcome(analysis.result["status_code"], analysis.result["body"])
+            log.emit(started, "stored", outcome.status_code)
+            return respond(outcome, caller.role, analysis.status, analysis.reason)
+        if analysis.status == AnalysisStatus.ANALYZING.value and (
+            analysis.analysis_started_at is not None and _as_utc(analysis.analysis_started_at) >= stale_before
+        ):
+            raise AnalysisInProgressException(analysis.id)
+        if (analysis.attempts or 0) >= AI.MAX_ANALYSIS_RUNS:
+            outcome = AnalysisOutcome(
+                409,
+                unavailable_body(
+                    AnalysisErrorCode.ANALYSIS_ATTEMPTS_EXCEEDED,
+                    "The document could not be analyzed after several tries; upload it again",
+                ),
+            )
+            log.emit(started, "attempts_exceeded", outcome.status_code)
+            return respond(outcome, caller.role, analysis.status, analysis.reason)
+        return None
 
     @staticmethod
     def _check_request(analysis: DocumentAnalysis, data: AnalyzeRequestSchema) -> None:

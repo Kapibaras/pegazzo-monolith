@@ -484,6 +484,39 @@ class TestStoredResult:
         assert response.json()["code"] == "analysis_in_progress"
         assert provider["calls"] == []
 
+    @pytest.mark.usefixtures("storage")
+    def test_claim_lost_to_a_request_that_already_finished(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        body = {"analysis_id": str(analysis.id), "prefill": {"plate": "SMU123A"}}
+
+        def finished_elsewhere(*_args):
+            analysis.status = AnalysisStatus.ANALYZED.value
+            analysis.result = {"status_code": 200, "body": body}
+            return False
+
+        with patch.object(authorized_client.document_analysis_repo, "claim", side_effect=finished_elsewhere):
+            response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 200
+        assert response.json() == body
+        assert provider["calls"] == []
+
+    @pytest.mark.usefixtures("storage")
+    def test_stale_claim_on_the_last_run_is_not_claimed_again(self, authorized_client, provider):
+        analysis = _analysis(
+            authorized_client,
+            status=AnalysisStatus.ANALYZING.value,
+            analysis_started_at=datetime.now(UTC) - timedelta(minutes=5),
+            attempts=3,
+        )
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "analysis_attempts_exceeded"
+        assert authorized_client.document_analysis_repo.analyses[analysis.id].attempts == 3
+        assert provider["calls"] == []
+
 
 class TestPreconditions:
     """400 / 403 / 404 before anything is downloaded."""

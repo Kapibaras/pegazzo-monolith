@@ -36,17 +36,18 @@ class DocumentAnalysisRepository(DBRepository):
             return []
         return self.db.query(DocumentAnalysis).filter(DocumentAnalysis.id.in_(analysis_ids)).all()
 
-    def claim(self, analysis_id: UUID, now: datetime, stale_before: datetime) -> bool:
+    def claim(self, analysis_id: UUID, now: datetime, stale_before: datetime, max_runs: int) -> bool:
         """Atomically mark an analysis as ``analyzing`` and count the run; return whether this caller got it.
 
-        Claimable: ``uploaded``, ``failed`` or an ``analyzing`` claim started before *stale_before*. Commits, so no
-        lock is held while the provider is called.
+        Claimable: ``uploaded``, ``failed`` or an ``analyzing`` claim started before *stale_before*, with fewer than
+        *max_runs* runs. Commits, so no lock is held while the provider is called.
         """
         try:
             claimed = (
                 self.db.query(DocumentAnalysis)
                 .filter(
                     DocumentAnalysis.id == analysis_id,
+                    DocumentAnalysis.attempts < max_runs,
                     or_(
                         DocumentAnalysis.status.in_([AnalysisStatus.UPLOADED.value, AnalysisStatus.FAILED.value]),
                         and_(

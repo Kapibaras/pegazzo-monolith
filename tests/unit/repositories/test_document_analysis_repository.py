@@ -11,7 +11,7 @@ from app.repositories.document import DocumentRepository
 from app.repositories.document_analysis import DocumentAnalysisRepository
 
 
-def _new(status="uploaded", created_at=None):
+def _new(status="uploaded", created_at=None, **values):
     return DocumentAnalysis(
         id=uuid.uuid4(),
         declared_type="ine",
@@ -19,6 +19,7 @@ def _new(status="uploaded", created_at=None):
         status=status,
         created_by="owner1",
         created_at=created_at or datetime.now(UTC),
+        **values,
     )
 
 
@@ -132,7 +133,7 @@ class TestAnalysisClaim:
         analysis = repo.create(_new(status=status))
         now = datetime.now(UTC)
 
-        assert repo.claim(analysis.id, now, now - timedelta(minutes=2)) is True
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2), 3) is True
 
         claimed = repo.get(analysis.id)
         assert claimed.status == "analyzing"
@@ -144,19 +145,35 @@ class TestAnalysisClaim:
         analysis = repo.create(_new())
         now = datetime.now(UTC)
 
-        assert repo.claim(analysis.id, now, now - timedelta(minutes=2)) is True
-        assert repo.claim(analysis.id, now, now - timedelta(minutes=2)) is False
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2), 3) is True
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2), 3) is False
         assert repo.get(analysis.id).attempts == 1
 
     def test_stale_claim_is_claimable(self, analysis_db):
         repo = DocumentAnalysisRepository(analysis_db)
         analysis = repo.create(_new())
         then = datetime.now(UTC) - timedelta(minutes=10)
-        repo.claim(analysis.id, then, then - timedelta(minutes=2))
+        repo.claim(analysis.id, then, then - timedelta(minutes=2), 3)
         now = datetime.now(UTC)
 
-        assert repo.claim(analysis.id, now, now - timedelta(minutes=2)) is True
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2), 3) is True
         assert repo.get(analysis.id).attempts == 2
+
+    @pytest.mark.parametrize("status", ["failed", "analyzing"])
+    def test_no_claim_once_the_runs_are_spent(self, analysis_db, status):
+        repo = DocumentAnalysisRepository(analysis_db)
+        long_ago = datetime.now(UTC) - timedelta(minutes=10)
+        analysis = repo.create(_new(status=status, attempts=3, analysis_started_at=long_ago))
+        now = datetime.now(UTC)
+
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2), 3) is False
+        assert repo.get(analysis.id).attempts == 3
+
+    def test_analyzing_requires_a_start_time(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+
+        with pytest.raises(DBOperationError):
+            repo.create(_new(status="analyzing"))
 
     @pytest.mark.parametrize("status", ["analyzed", "rejected", "consumed"])
     def test_finished_analyses_are_not_claimable(self, analysis_db, status):
@@ -164,7 +181,7 @@ class TestAnalysisClaim:
         analysis = repo.create(_new(status=status))
         now = datetime.now(UTC)
 
-        assert repo.claim(analysis.id, now, now) is False
+        assert repo.claim(analysis.id, now, now, 3) is False
 
     def test_save_persists_the_result(self, analysis_db):
         repo = DocumentAnalysisRepository(analysis_db)
@@ -184,7 +201,7 @@ class TestAnalysisClaim:
         db = Mock(spec=Session)
         db.commit.side_effect = RuntimeError("db down")
         repo = DocumentAnalysisRepository(db)
-        args = (uuid.uuid4(), datetime.now(UTC), datetime.now(UTC)) if method == "claim" else (_new(),)
+        args = (uuid.uuid4(), datetime.now(UTC), datetime.now(UTC), 3) if method == "claim" else (_new(),)
 
         with pytest.raises(DBOperationError):
             getattr(repo, method)(*args)

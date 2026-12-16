@@ -30,10 +30,10 @@ class DocumentAnalysisRepositoryMock:
         """Return the stored analyses with the given ids."""
         return [self.analyses[i] for i in analysis_ids if i in self.analyses]
 
-    def claim(self, analysis_id: UUID, now: datetime, stale_before: datetime) -> bool:
+    def claim(self, analysis_id: UUID, now: datetime, stale_before: datetime, max_runs: int) -> bool:
         """Mark the analysis as analyzing when it is claimable."""
         analysis = self.analyses.get(analysis_id)
-        if analysis is None:
+        if analysis is None or (analysis.attempts or 0) >= max_runs:
             return False
         started = analysis.analysis_started_at
         stale = analysis.status == AnalysisStatus.ANALYZING.value and started is not None and started < stale_before
