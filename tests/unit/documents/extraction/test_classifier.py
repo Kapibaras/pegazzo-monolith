@@ -117,10 +117,13 @@ class TestExceptions:
 class TestContentBlock:
     """Finish reasons that mean the provider refused the content."""
 
-    @pytest.mark.parametrize("reason", ["SAFETY", "spii", "PROHIBITED_CONTENT", "RECITATION"])
+    @pytest.mark.parametrize(
+        "reason",
+        ["SAFETY", "spii", "PROHIBITED_CONTENT", "RECITATION", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT"],
+    )
     def test_blocking_reasons(self, reason):
         assert is_content_block(reason)
 
-    @pytest.mark.parametrize("reason", [None, "", "STOP", "MAX_TOKENS"])
+    @pytest.mark.parametrize("reason", [None, "", "STOP", "MAX_TOKENS", "OTHER", "LANGUAGE"])
     def test_other_reasons(self, reason):
         assert not is_content_block(reason)

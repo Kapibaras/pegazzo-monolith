@@ -16,7 +16,7 @@ INPUT_MESSAGE_PATTERNS = (
     "request payload size exceeds",
 )
 CONTENT_BLOCK_REASONS = frozenset(
-    {"SAFETY", "PROHIBITED_CONTENT", "SPII", "BLOCKLIST", "RECITATION", "IMAGE_SAFETY", "OTHER"},
+    {"SAFETY", "PROHIBITED_CONTENT", "SPII", "BLOCKLIST", "RECITATION", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT"},
 )
 RETRY_DELAY = re.compile(r"^\s*(\d+(?:\.\d+)?)s\s*$")
 
@@ -98,7 +98,11 @@ def classify_api_error(code: int | None, status: str | None, message: str | None
         return ProviderErrorInfo(ProviderErrorClass.CONFIGURATION, None, status, reason)
     if code is None or code == 408 or code >= 500:
         return ProviderErrorInfo(ProviderErrorClass.TRANSIENT, retry_after, status, reason)
-    if code == 402 or status == "FAILED_PRECONDITION" or _mentions(reason or "", BILLING_MARKERS):
+    if (
+        code == 402
+        or _mentions(reason or "", BILLING_MARKERS)
+        or (status == "FAILED_PRECONDITION" and _mentions(message, BILLING_MARKERS))
+    ):
         return ProviderErrorInfo(ProviderErrorClass.QUOTA_OR_BILLING, None, status, reason)
     if code == 413 or (code == 400 and reason is None and _mentions(message, INPUT_MESSAGE_PATTERNS)):
         return ProviderErrorInfo(ProviderErrorClass.INPUT, None, status, reason)

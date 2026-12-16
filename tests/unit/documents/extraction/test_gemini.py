@@ -242,7 +242,10 @@ class TestResponseErrors:
         assert exc_info.value.error_class is ProviderErrorClass.CONTENT_BLOCKED
         assert exc_info.value.provider_reason == "SAFETY"
 
-    @pytest.mark.parametrize("finish", [types.FinishReason.SAFETY, types.FinishReason.SPII])
+    @pytest.mark.parametrize(
+        "finish",
+        [types.FinishReason.SAFETY, types.FinishReason.SPII, types.FinishReason.IMAGE_PROHIBITED_CONTENT],
+    )
     def test_response_blocked_by_finish_reason(self, extractor, genai_client, response_factory, jpeg, finish):
         genai_client.aio.models.generate_content.return_value = response_factory(INE_OUTPUT, finish=finish)
 
@@ -251,6 +254,22 @@ class TestResponseErrors:
 
         assert exc_info.value.error_class is ProviderErrorClass.CONTENT_BLOCKED
         assert exc_info.value.provider_reason == finish.name
+
+    def test_other_finish_reason_without_output_is_retryable(self, extractor, genai_client, response_factory, jpeg):
+        genai_client.aio.models.generate_content.return_value = response_factory("", finish=types.FinishReason.OTHER)
+
+        with pytest.raises(ProviderUnavailableError):
+            _extract(extractor, [ExtractionFile(jpeg, "image/jpeg")])
+
+    def test_other_finish_reason_with_output_is_parsed(self, extractor, genai_client, response_factory, jpeg):
+        genai_client.aio.models.generate_content.return_value = response_factory(
+            INE_OUTPUT,
+            finish=types.FinishReason.OTHER,
+        )
+
+        result = _extract(extractor, [ExtractionFile(jpeg, "image/jpeg")])
+
+        assert result.detected_type == INE_OUTPUT["detected_type"]
 
 
 class TestErrorMapping:
@@ -274,7 +293,12 @@ class TestErrorMapping:
 
     @pytest.mark.parametrize(
         "error",
-        [TimeoutError(), httpx.ReadTimeout("read timeout"), httpx.ConnectError("connection refused")],
+        [
+            TimeoutError(),
+            httpx.ReadTimeout("read timeout"),
+            httpx.ConnectError("connection refused"),
+            httpx.TooManyRedirects("too many redirects"),
+        ],
     )
     def test_timeouts_and_connection_errors(self, extractor, genai_client, jpeg, error):
         genai_client.aio.models.generate_content.side_effect = error

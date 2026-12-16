@@ -186,11 +186,11 @@ class GeminiExtractor:
         except (TimeoutError, httpx.TimeoutException) as ex:
             msg = "Provider timeout"
             raise ProviderUnavailableError(msg) from ex
-        except httpx.TransportError as ex:
-            msg = "Provider connection error"
-            raise ProviderUnavailableError(msg) from ex
         except INVALID_RESPONSE_ERRORS as ex:
             msg = "Invalid response from provider"
+            raise ProviderUnavailableError(msg) from ex
+        except httpx.RequestError as ex:
+            msg = "Provider connection error"
             raise ProviderUnavailableError(msg) from ex
         except ValueError as ex:
             msg = "Provider request could not be built"
