@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from app.enum.balance import SortOrder
 from app.enum.crm import CarSortBy, CarStatus
 from app.models.car import Associate, Car, Insurance
+from app.models.car_tire import CarTire
 from app.models.contract import Contract
 from app.models.document import Document
 from tests.mocks.search import ranked_matches
@@ -55,11 +56,6 @@ class CarRepositoryMock:
         """Return the car; the in-memory object is already updated."""
         return car
 
-    def set_archived(self, car: Car, archived_at: datetime | None) -> Car:
-        """Set or clear the archived_at marker."""
-        car.archived_at = archived_at
-        return car
-
     def has_history(self, car_id: str) -> bool:
         """Return True if the car was flagged as having history."""
         return car_id in self.history_car_ids
@@ -101,8 +97,7 @@ class CarRepositoryMock:
             c
             for c in self.cars
             if c.deleted_at is None
-            and not (archived and c.archived_at is None)
-            and not (not archived and c.archived_at is not None)
+            and (c.status == CarStatus.ARCHIVED) == archived
             and (not status or c.status == status)
             and (associate_id is None or any(a.id == associate_id for a in (c.associate or [])))
         ]
@@ -144,6 +139,11 @@ class CarRepositoryMock:
     def get_car_documents(self, car_id: str) -> list[Document]:
         """Return documents linked to the car."""
         return self.car_documents.get(car_id, [])
+
+    def get_car_tires(self, car_id: str) -> list[CarTire]:
+        """Return the tires of the car ordered by position."""
+        car = self.get_by_id(car_id)
+        return sorted(car.tires, key=lambda tire: tire.position) if car else []
 
     def is_us_owner(self, associate_id: int) -> bool:
         """Return True if the associate is in the US-owner set."""

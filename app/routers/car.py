@@ -37,7 +37,8 @@ def list_cars(
       Precedence: exact id > model > make > id prefix > id fragment; when the text looks like a folio
       (hyphen, parenthesis or digit) id prefix and fragment go before model. Plate is not searched.
     - **year**: exact year filter (e.g. 2022). Overrides any year token found in search.
-    - **archived**: set to true to retrieve archived cars; defaults to false (active cars only).
+    - **status**: AVAILABLE, RENTED, IN_REPAIR or ARCHIVED.
+    - **archived**: set to true to retrieve ARCHIVED cars; defaults to false (non-archived cars only).
     - **associateId**: only cars linked to this associate; an unknown id returns an empty page.
     - **sortBy**: make, plate, status, year or created_at.
     - **sortOrder**: asc or desc.
@@ -74,7 +75,7 @@ def compute_car_folio(
     """Compute the internal folio for a car without persisting anything.
 
     The folio encodes the owner prefix, associate initials, car model abbreviation,
-    transmission and a per-associate consecutive counter.
+    transmission (`TA` for both TA and TA_CVT, `TM` for manual) and a per-associate consecutive counter.
 
     Returns 400 if the associate does not exist or the make/model pair is not
     registered in the CarModel catalog.
@@ -92,7 +93,11 @@ def create_car(
     service: CarService = Depends(ServiceFactory.car_service),
     _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
 ) -> CarResponseSchema:
-    """Register a new car."""
+    """Register a new car with status AVAILABLE.
+
+    The color must be one of the finite list and is stored with its canonical spelling. The financing
+    contract number is dropped when the car is liquidated. Tires are not part of this request.
+    """
     return service.create_car(data=body)
 
 
@@ -122,10 +127,11 @@ def update_car_status(
     service: CarService = Depends(ServiceFactory.car_service),
     _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
 ) -> CarResponseSchema:
-    """Change the car status (ACTIVE, INACTIVE or IN_MAINTENANCE).
+    """Change the car status (AVAILABLE, RENTED or IN_REPAIR).
 
-    Returns 404 if the car does not exist, 400 if the car is archived and 422 if the status is not a
-    valid value.
+    Returns 404 if the car does not exist; 400 if the car is archived, or with code
+    `car_status_not_assignable` if the status is ARCHIVED (use the archive endpoint); 422 if the
+    status is not a valid value.
     """
     return service.update_status(car_id, body.status)
 
@@ -136,7 +142,7 @@ def archive_car(
     service: CarService = Depends(ServiceFactory.car_service),
     _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
 ) -> CarResponseSchema:
-    """Archive a car (sets `archived_at`).
+    """Archive a car (sets `status = ARCHIVED` and `archived_at`).
 
     Returns 404 if the car does not exist and 400 if it is already archived or has an active or
     upcoming assignment ("Cannot archive a car with an active or upcoming assignment").
@@ -150,7 +156,7 @@ def unarchive_car(
     service: CarService = Depends(ServiceFactory.car_service),
     _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
 ) -> CarResponseSchema:
-    """Restore an archived car (clears `archived_at`).
+    """Restore an archived car (sets `status = AVAILABLE` and clears `archived_at`).
 
     Returns 404 if the car does not exist and 400 if it is not archived.
     """

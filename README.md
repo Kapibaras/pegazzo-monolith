@@ -314,6 +314,38 @@ RUN_GEMINI_INTEGRATION=1 GEMINI_SAMPLE_TYPE=ine GEMINI_SAMPLE_FILES="front.jpg;b
 
 ---
 
+## 🚗 Car data model
+
+### Statuses (`CarStatus`)
+
+| Value | Label (frontend) | Set by |
+|---|---|---|
+| `AVAILABLE` | Disponible | Creation, unarchive, `PATCH /management/cars/{id}/status` |
+| `RENTED` | Rentado | `PATCH /management/cars/{id}/status` |
+| `IN_REPAIR` | En reparación | `PATCH /management/cars/{id}/status` |
+| `ARCHIVED` | Archivado | `PATCH /management/cars/{id}/archive` only |
+
+`ARCHIVED` always goes with `archived_at`: archiving sets both, unarchiving moves the car to `AVAILABLE` and clears `archived_at`. The status endpoint answers `400` with code `car_status_not_assignable` for `ARCHIVED` and `400` for an archived car. The list endpoint returns `ARCHIVED` cars only with `archived=true`.
+
+### Transmission (`CarTransmission`)
+
+`TM` (manual), `TA` (automatic) and `TA_CVT` (automatic CVT). The folio uses `(TA)` for both `TA` and `TA_CVT`, so existing and new folios keep the same format.
+
+### Colors
+
+`color` must be one of `Blanco, Negro, Gris, Plata, Rojo, Azul, Verde, Amarillo, Naranja, Café, Beige, Dorado, Morado, Rosa` (`app/utils/car.py`, `CAR_COLORS`). Accents and case are ignored and the canonical spelling is stored (`cafe` → `Café`). It is only validated when it is sent, so a car with a legacy color can still be edited. `agency_color` is free text stored with capitalized words (`gris plata` → `Gris Plata`).
+
+### Tires (`car_tire`)
+
+One row per position (`FL`, `FR`, `RL`, `RR`, unique per car) with `brand`, `mileage_km` (≥ 0) and `specification` (`185/65 R15`), all optional. Car responses return them as `tires`, sorted by position. They are captured by the technical section of the registration (PGZ-183), not by `POST` / `PATCH /management/cars`.
+
+### Other fields
+
+- `financing_contract_number`: optional, cleared when `is_financed_liquidated` is true.
+- `notes`: read from `details.notes` and returned at the top level of the car responses.
+- `unit_value`, `public_vehicle_registry` and `alta_public_vehicle_registry` were removed; requests that still send them are accepted and the fields are ignored.
+
+
 ## 📂 Project Structure
 
 ```txt

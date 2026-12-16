@@ -28,24 +28,24 @@ class TestUpdateCar:
     def test_update_several_fields(self, authorized_client, created_car):
         response = authorized_client.patch(
             f"{ENDPOINT}/{created_car}",
-            json={"color": "Black", "odometer": 1500, "policyType": "BASIC", "features": {"ac": True}},
+            json={"color": "Negro", "odometer": 1500, "policyType": "BASIC", "features": {"ac": True}},
         )
 
         assert response.status_code == 200
         data = response.json()
-        assert data["color"] == "Black"
+        assert data["color"] == "Negro"
         assert data["odometer"] == 1500
         assert data["policyType"] == "BASIC"
         assert data["features"] == {"ac": True}
         # Untouched fields keep their value
         assert data["make"] == "Toyota"
-        assert data["status"] == "INACTIVE"
+        assert data["status"] == "AVAILABLE"
 
     def test_update_does_not_change_status(self, authorized_client, created_car):
-        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"color": "Blue", "status": "INACTIVE"})
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"color": "Azul", "status": "RENTED"})
 
         assert response.status_code == 200
-        assert response.json()["status"] == "INACTIVE"
+        assert response.json()["status"] == "AVAILABLE"
 
     def test_update_same_vin_and_plate_of_the_car_is_allowed(self, authorized_client, created_car):
         response = authorized_client.patch(
@@ -206,7 +206,7 @@ class TestUpdateCar:
         assert "vin" in str(response.json())
 
     def test_update_null_on_required_field_next_to_valid_one_is_not_ignored(self, authorized_client, created_car):
-        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"color": "Blue", "make": None})
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"color": "Azul", "make": None})
 
         assert response.status_code == 422
         assert authorized_client.car_repo.get_by_id(created_car).color != "Blue"
@@ -225,31 +225,31 @@ class TestUpdateCar:
         assert response.status_code == 422
 
     def test_update_car_not_found(self, authorized_client):
-        response = authorized_client.patch(f"{ENDPOINT}/NOPE", json={"color": "Blue"})
+        response = authorized_client.patch(f"{ENDPOINT}/NOPE", json={"color": "Azul"})
 
         assert response.status_code == 404
 
     def test_update_soft_deleted_car_is_not_found(self, authorized_client, created_car):
         authorized_client.car_repo.get_by_id(created_car).deleted_at = datetime.now(UTC)
 
-        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"color": "Blue"})
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"color": "Azul"})
 
         assert response.status_code == 404
 
     def test_update_requires_auth(self, client):
-        response = client.patch(f"{ENDPOINT}/CAR-001", json={"color": "Blue"})
+        response = client.patch(f"{ENDPOINT}/CAR-001", json={"color": "Azul"})
 
         assert response.status_code == 401
 
     def test_update_forbidden_for_employee(self, employee_authorized_client):
-        response = employee_authorized_client.patch(f"{ENDPOINT}/CAR-001", json={"color": "Blue"})
+        response = employee_authorized_client.patch(f"{ENDPOINT}/CAR-001", json={"color": "Azul"})
 
         assert response.status_code == 403
 
     def test_update_allowed_for_admin(self, admin_authorized_client):
         admin_authorized_client.post(ENDPOINT, json=BASE_PAYLOAD)
 
-        response = admin_authorized_client.patch(f"{ENDPOINT}/CAR-001", json={"color": "Blue"})
+        response = admin_authorized_client.patch(f"{ENDPOINT}/CAR-001", json={"color": "Azul"})
 
         assert response.status_code == 200
 
@@ -257,7 +257,7 @@ class TestUpdateCar:
 class TestUpdateCarStatus:
     """PATCH /management/cars/{car_id}/status."""
 
-    @pytest.mark.parametrize("new_status", ["ACTIVE", "INACTIVE", "IN_MAINTENANCE"])
+    @pytest.mark.parametrize("new_status", ["AVAILABLE", "RENTED", "IN_REPAIR"])
     def test_update_status_valid_values(self, authorized_client, created_car, new_status):
         response = authorized_client.patch(f"{ENDPOINT}/{created_car}/status", json={"status": new_status})
 
@@ -267,11 +267,11 @@ class TestUpdateCarStatus:
     def test_update_status_of_archived_car_is_rejected(self, authorized_client, created_car):
         assert authorized_client.patch(f"{ENDPOINT}/{created_car}/archive").status_code == 200
 
-        response = authorized_client.patch(f"{ENDPOINT}/{created_car}/status", json={"status": "ACTIVE"})
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}/status", json={"status": "RENTED"})
 
         assert response.status_code == 400
         assert "archived" in response.json()["detail"]
-        assert authorized_client.car_repo.get_by_id(created_car).status == "INACTIVE"
+        assert authorized_client.car_repo.get_by_id(created_car).status == "ARCHIVED"
 
     def test_update_status_invalid_value(self, authorized_client, created_car):
         response = authorized_client.patch(f"{ENDPOINT}/{created_car}/status", json={"status": "BROKEN"})
@@ -284,16 +284,16 @@ class TestUpdateCarStatus:
         assert response.status_code == 422
 
     def test_update_status_car_not_found(self, authorized_client):
-        response = authorized_client.patch(f"{ENDPOINT}/NOPE/status", json={"status": "INACTIVE"})
+        response = authorized_client.patch(f"{ENDPOINT}/NOPE/status", json={"status": "RENTED"})
 
         assert response.status_code == 404
 
     def test_update_status_requires_auth(self, client):
-        response = client.patch(f"{ENDPOINT}/CAR-001/status", json={"status": "INACTIVE"})
+        response = client.patch(f"{ENDPOINT}/CAR-001/status", json={"status": "RENTED"})
 
         assert response.status_code == 401
 
     def test_update_status_forbidden_for_employee(self, employee_authorized_client):
-        response = employee_authorized_client.patch(f"{ENDPOINT}/CAR-001/status", json={"status": "INACTIVE"})
+        response = employee_authorized_client.patch(f"{ENDPOINT}/CAR-001/status", json={"status": "RENTED"})
 
         assert response.status_code == 403

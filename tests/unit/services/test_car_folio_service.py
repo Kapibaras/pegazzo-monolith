@@ -144,6 +144,12 @@ class TestCarFolioService:
         result = self.service.compute_folio(_request(transmission="TM"))
         assert "(TM)" in result.folio
 
+    def test_transmission_ta_cvt_uses_ta_code(self):
+        self._add_associate()
+        self._add_car_model()
+        result = self.service.compute_folio(_request(transmission="TA_CVT"))
+        assert result.folio == "S-JPG-MZ2(TA)-01"
+
     # --- consecutive ---
 
     def test_consecutive_starts_at_01_when_no_cars(self):
@@ -163,8 +169,8 @@ class TestCarFolioService:
                 make="Mazda",
                 model="2",
                 year="2022",
-                color="White",
-                status="ACTIVE",
+                color="Blanco",
+                status="AVAILABLE",
                 vin=f"VIN{i:017d}",
                 plate=f"PLT-00{i}",
                 body_type="Sedan",
@@ -174,11 +180,8 @@ class TestCarFolioService:
                 odometer=0,
                 doors_number=4,
                 passengers_number=5,
-                tire_specification="195/65R15",
-                unit_value=200000,
                 unit_billing_value=190000,
                 bill_number="B1",
-                public_vehicle_registry="R1",
                 battery_model="BX",
                 battery_serial_number="BS1",
                 legal_owner_name="Juan",

@@ -19,11 +19,29 @@ class DocumentEntityType(StrEnum):
 
 
 class CarStatus(StrEnum):
-    """Enum for car operational status."""
+    """Enum for car status. ARCHIVED is set only by the archive endpoint."""
 
-    ACTIVE = "ACTIVE"
-    INACTIVE = "INACTIVE"
-    IN_MAINTENANCE = "IN_MAINTENANCE"
+    AVAILABLE = "AVAILABLE"
+    RENTED = "RENTED"
+    IN_REPAIR = "IN_REPAIR"
+    ARCHIVED = "ARCHIVED"
+
+
+class CarTransmission(StrEnum):
+    """Enum for car transmission: manual, automatic and automatic CVT."""
+
+    TM = "TM"
+    TA = "TA"
+    TA_CVT = "TA_CVT"
+
+
+class TirePosition(StrEnum):
+    """Enum for tire position: front left, front right, rear left and rear right."""
+
+    FL = "FL"
+    FR = "FR"
+    RL = "RL"
+    RR = "RR"
 
 
 class CarSortBy(StrEnum):
