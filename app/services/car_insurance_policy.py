@@ -1,7 +1,13 @@
 from datetime import UTC, datetime
 
 from app.config.constants import InsurancePolicyConfig
-from app.errors.car import CarNotFoundException, InsuranceProviderNotFoundException, PolicyExpirationDateInPastException
+from app.enum.crm import CarStatus
+from app.errors.car import (
+    CarArchivedException,
+    CarNotFoundException,
+    InsuranceProviderNotFoundException,
+    PolicyExpirationDateInPastException,
+)
 from app.errors.car_insurance_policy import (
     CarInsurancePolicyNotFoundException,
     CarPolicyLimitReachedException,
@@ -47,6 +53,8 @@ class CarInsurancePolicyService:
         car = self.car_repository.get_by_id(car_id)
         if not car or car.deleted_at is not None:
             raise CarNotFoundException(car_id)
+        if car.status == CarStatus.ARCHIVED:
+            raise CarArchivedException(car_id)
 
     def _get_owned(self, car_id: str, policy_id: int) -> CarInsurancePolicy:
         self._ensure_car(car_id)

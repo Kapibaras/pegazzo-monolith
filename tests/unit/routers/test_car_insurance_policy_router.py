@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
+from app.enum.crm import CarStatus
 from app.models.car import Car, Insurance
 
 COLLECTION = "/pegazzo/management/cars/{car_id}/policies"
@@ -95,6 +96,15 @@ class TestCreatePolicy:
         response = authorized_client.post(COLLECTION.format(car_id="CAR-1"), json=_body())
 
         assert response.status_code == 404
+
+    def test_archived_car_is_rejected(self, authorized_client, car):
+        car.status = CarStatus.ARCHIVED
+
+        response = authorized_client.post(COLLECTION.format(car_id="CAR-1"), json=_body())
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "car_archived"
+        assert authorized_client.policy_repo.policies == []
 
     def test_insurer_not_found(self, authorized_client):
         response = authorized_client.post(COLLECTION.format(car_id="CAR-1"), json=_body(insuranceProviderId=99))
@@ -245,6 +255,16 @@ class TestUpdatePolicy:
 
         assert response.status_code == 422
 
+    def test_archived_car_is_rejected(self, authorized_client, car):
+        policy = _create(authorized_client)
+        car.status = CarStatus.ARCHIVED
+
+        response = authorized_client.patch(ITEM.format(car_id="CAR-1", policy_id=policy["id"]), json={"agentName": "X"})
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "car_archived"
+        assert authorized_client.policy_repo.get_by_id(policy["id"]).agent_name == "Laura Méndez"
+
     def test_policy_of_another_car_is_not_found(self, authorized_client):
         authorized_client.car_repo.cars.append(Car(id="CAR-2", deleted_at=None))
         policy = _create(authorized_client, car_id="CAR-2")
@@ -272,6 +292,16 @@ class TestDeletePolicy:
         assert response.status_code == 200
         assert "removed" in response.json()["message"]
         _create(authorized_client, policyNumber="POL-003")
+
+    def test_archived_car_is_rejected(self, authorized_client, car):
+        policy = _create(authorized_client)
+        car.status = CarStatus.ARCHIVED
+
+        response = authorized_client.delete(ITEM.format(car_id="CAR-1", policy_id=policy["id"]))
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "car_archived"
+        assert authorized_client.policy_repo.get_by_id(policy["id"]) is not None
 
     def test_not_found(self, authorized_client):
         response = authorized_client.delete(ITEM.format(car_id="CAR-1", policy_id=99))
