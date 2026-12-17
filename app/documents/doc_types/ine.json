@@ -7,6 +7,7 @@
   ],
   "has_expiry": true,
   "ai_analyzable": true,
+  "max_pages": 5,
   "document_label": "Mexican voter ID card (INE / IFE, credencial para votar)",
   "expected_doc_type": "credencial para votar",
   "expiry_field": "expiry_year",

@@ -26,24 +26,26 @@ class TooManyFilesException(PegazzoException):
 
 
 class EmptyFileException(PegazzoException):
-    """Raised when a declared file size is zero or negative."""
+    """Raised when a declared or stored file size is zero or negative."""
 
-    def __init__(self, index: int):
+    def __init__(self, index: int | None = None):
         super().__init__(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"File {index} is empty",
+            detail="The file is empty" if index is None else f"File {index} is empty",
             code="empty_file",
         )
 
 
 class FileTooLargeException(PegazzoException):
-    """Raised when a declared file size exceeds the document limit."""
+    """Raised when a declared or stored file size exceeds its limit; the limit is returned in ``max_bytes``."""
 
-    def __init__(self, index: int, max_bytes: int):
+    def __init__(self, index: int | None, max_bytes: int):
+        subject = "The file" if index is None else f"File {index}"
         super().__init__(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"File {index} exceeds the maximum size of {max_bytes} bytes ({max_bytes // (1024 * 1024)} MB)",
+            detail=f"{subject} exceeds the maximum size of {max_bytes} bytes ({max_bytes // (1024 * 1024)} MB)",
             code="file_too_large",
+            extra={"max_bytes": max_bytes},
         )
 
 

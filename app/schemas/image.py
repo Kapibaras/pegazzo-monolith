@@ -18,6 +18,7 @@ class ImageUploadUrlRequestSchema(BaseModel):
 
     filename: str = Field(..., min_length=1, max_length=255)
     content_type: str = Field(..., description="MIME type — image/jpeg, image/png or image/webp")
+    size: int = Field(..., description="Exact size in bytes; it is signed in the upload URL")
     entity_type: ImageEntityType
     entity_id: str = Field(..., min_length=1)
 
