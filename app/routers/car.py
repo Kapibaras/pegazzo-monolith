@@ -54,7 +54,7 @@ def get_car(
 ) -> CarDetailResponseSchema:
     """Return the full detail for a car.
 
-    Includes all car fields, insurance/policy, linked associate, documents with presigned GET URLs
+    Includes all car fields, the insurance policies, linked associate, documents with presigned GET URLs
     and computed expiry status, and the assigned driver from the active contract (if any).
 
     Returns 404 if the car does not exist.
@@ -108,14 +108,15 @@ def update_car(
     service: CarService = Depends(ServiceFactory.car_service),
     _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
 ) -> CarResponseSchema:
-    """Update a car partially (car data, insurance/policy, associate and image URLs).
+    """Update a car partially (car data, associate and image URLs).
 
     The status is changed through `PATCH /{car_id}/status`. Documents and the assigned driver are
     managed elsewhere. Changing `vin` or `plate` re-validates uniqueness (excluding the car itself).
 
-    Returns 404 if the car does not exist; 400 if the vin/plate already exist, the policy expiration
-    date is in the past, the insurance provider or associate do not exist, or the resulting financing
-    data is incomplete; 422 if the body is empty or invalid.
+    The policies are managed through `/{car_id}/policies`.
+
+    Returns 404 if the car does not exist; 400 if the vin/plate already exist, the associate does not
+    exist, or the resulting financing data is incomplete; 422 if the body is empty or invalid.
     """
     return service.update_car(car_id, body)
 
