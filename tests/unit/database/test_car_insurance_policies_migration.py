@@ -78,7 +78,7 @@ def _add_policy(engine, car_id: str, origin: str, number: str, coverage: str | N
 
 
 def test_revision_hangs_from_previous_head(migration):
-    assert migration.down_revision == "f2c6a9d4e8b1"
+    assert migration.down_revision == "b8d2e6f4a9c1"
 
 
 class TestDuplicatedNames:
