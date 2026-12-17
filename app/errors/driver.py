@@ -71,3 +71,61 @@ class LicenseValidityInPastException(PegazzoException):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="License validity cannot be a past date",
         )
+
+
+class DriverExpelledException(PegazzoException):
+    """Exception raised when a CURP or license number belongs to an expelled driver."""
+
+    def __init__(self):
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The CURP or the license number belongs to an expelled driver, who cannot be registered again",
+            code="driver_expelled",
+        )
+
+
+class DriverAlreadyExpelledException(PegazzoException):
+    """Exception raised when expelling a driver that is already expelled."""
+
+    def __init__(self, driver_id: str):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Driver '{driver_id}' is already expelled",
+            code="driver_already_expelled",
+        )
+
+
+class DriverStatusNotAssignableException(PegazzoException):
+    """Exception raised when a driver is created with the EXPELLED status."""
+
+    def __init__(self):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The EXPELLED status can only be set by expelling the driver",
+            code="driver_status_not_assignable",
+        )
+
+
+class DriverStatusExpelledLockedException(PegazzoException):
+    """Exception raised when the status change sets or leaves EXPELLED."""
+
+    def __init__(self, driver_id: str):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"The status of driver '{driver_id}' cannot be changed to or from EXPELLED; "
+                "use the expel endpoint, an expulsion is permanent"
+            ),
+            code="driver_status_expelled_locked",
+        )
+
+
+class DriverExpelledIdentityLockedException(PegazzoException):
+    """Exception raised when changing the CURP or license number of an expelled driver."""
+
+    def __init__(self, driver_id: str):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"The CURP and the license number of expelled driver '{driver_id}' cannot be changed",
+            code="driver_expelled_identity_locked",
+        )

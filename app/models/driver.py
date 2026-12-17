@@ -1,4 +1,4 @@
-from sqlalchemy import JSON, Column, ForeignKey, Index, Integer, String, Table
+from sqlalchemy import JSON, Column, ForeignKey, Index, Integer, String, Table, Text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -75,6 +75,9 @@ class Driver(Base):
     photo = Column(String(512), nullable=True)
     archived_at = Column(DateTime(timezone=True), nullable=True)
     deleted_at = Column(DateTime(timezone=True), nullable=True)
+    expelled_at = Column(DateTime(timezone=True), nullable=True)
+    expulsion_reason = Column(Text, nullable=True)
+    expelled_by = Column(String(30), ForeignKey("user.username", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now(), nullable=False)
 

@@ -23,7 +23,7 @@ class DriverListQuerySchema(BaseModel):
 
     page: int = Field(default=1, ge=1, description="Page number starting at 1")
     limit: int = Field(default=10, ge=1, le=100, description="Records per page (max 100)")
-    status: DriverStatus | None = Field(default=None, description="Filter by status: ACTIVE, INACTIVE, SUSPENDED")
+    status: DriverStatus | None = Field(default=None, description="Filter by status: ACTIVE, INACTIVE, SUSPENDED, EXPELLED")
     search: str | None = Field(
         default=None,
         min_length=1,
@@ -113,6 +113,50 @@ class DriverStatusSchema(BaseModel):
     status: DriverStatus
 
 
+class DriverExpelledCheckSchema(BaseModel):
+    """Request body for POST /management/drivers/expelled/check (at least one identifier is required)."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    curp: str | None = Field(default=None, min_length=1, max_length=30, description="CURP to check")
+    license_number: str | None = Field(default=None, min_length=1, max_length=30, description="License number to check")
+
+    @model_validator(mode="after")
+    def check_identifier(self) -> "DriverExpelledCheckSchema":
+        """Require the CURP, the license number or both."""
+        if not self.curp and not self.license_number:
+            raise ValueError("Send curp, licenseNumber or both")
+        return self
+
+
+class DriverExpelledCheckResponseSchema(BaseModel):
+    """Response for POST /management/drivers/expelled/check; date and reason only when expelled."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    expelled: bool
+    expelled_at: datetime | None = None
+    reason: str | None = None
+
+
+class DriverExpelSchema(BaseModel):
+    """Request body for POST /management/drivers/{id}/expel."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, str_strip_whitespace=True)
+
+    reason: str = Field(..., min_length=10, max_length=500, description="Why the driver is expelled (10 to 500 characters)")
+
+
+class DriverExpulsionSchema(BaseModel):
+    """Expulsion of a driver."""
+
+    model_config = _CAMEL
+
+    expelled_at: datetime
+    reason: str
+    expelled_by: str | None = None
+
+
 class _DriverBaseSchema(BaseModel):
     """Shared driver fields for response schemas."""
 
@@ -185,3 +229,4 @@ class DriverDetailResponseSchema(_DriverBaseSchema):
     guarantors: list[GuarantorDetailSchema] = Field(default_factory=list)
     garages: list[GarageDetailSchema] = Field(default_factory=list)
     assigned_car: AssignedCarSchema | None = None
+    expulsion: DriverExpulsionSchema | None = None

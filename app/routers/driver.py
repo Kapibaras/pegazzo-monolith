@@ -8,6 +8,9 @@ from app.enum.auth import Role
 from app.schemas.driver import (
     DriverCreateSchema,
     DriverDetailResponseSchema,
+    DriverExpelledCheckResponseSchema,
+    DriverExpelledCheckSchema,
+    DriverExpelSchema,
     DriverListQuerySchema,
     DriverListResponseSchema,
     DriverPatchSchema,
@@ -49,6 +52,21 @@ def create_driver(
     return service.create_driver(data=body)
 
 
+@router.post(
+    "/expelled/check",
+    response_model=DriverExpelledCheckResponseSchema,
+    response_model_exclude_none=True,
+    status_code=status.HTTP_200_OK,
+)
+def check_expelled_driver(
+    body: DriverExpelledCheckSchema = Body(..., description="CURP, license number or both"),
+    service: DriverService = Depends(ServiceFactory.driver_service),
+    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+) -> DriverExpelledCheckResponseSchema:
+    """Check whether a CURP or license number belongs to an expelled driver, before registering anyone."""
+    return service.check_expelled(body.curp, body.license_number)
+
+
 @router.get("/{driver_id}", response_model=DriverDetailResponseSchema, status_code=status.HTTP_200_OK)
 def get_driver(
     driver_id: str,
@@ -72,6 +90,21 @@ def change_driver_status(
 ) -> DriverResponseSchema:
     """Change a driver's operational status."""
     return service.change_driver_status(driver_id, body)
+
+
+@router.post(
+    "/{driver_id}/expel",
+    response_model=DriverResponseSchema,
+    status_code=status.HTTP_200_OK,
+)
+def expel_driver(
+    driver_id: str = Path(..., description="Driver id"),
+    body: DriverExpelSchema = Body(..., description="Expulsion reason"),
+    service: DriverService = Depends(ServiceFactory.driver_service),
+    user: AuthUser = Depends(RequiresAuth([Role.OWNER])),
+) -> DriverResponseSchema:
+    """Expel a driver permanently; the CURP and license number can never be registered again."""
+    return service.expel_driver(driver_id, body, user.username)
 
 
 @router.patch(
