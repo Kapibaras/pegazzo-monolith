@@ -1,7 +1,7 @@
 """document.url unique: one document per stored file - PGZ-187
 
 Revision ID: a8e4c2f6d9b1
-Revises: f2c6a9d4e8b1
+Revises: b8d2e6f4a9c1
 Create Date: 2026-12-16 18:00:00.000000
 
 Upgrade: adds the unique constraint uq_document_url. Fails listing the duplicated URLs if any exist.
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = 'a8e4c2f6d9b1'
-down_revision: Union[str, Sequence[str], None] = 'f2c6a9d4e8b1'
+down_revision: Union[str, Sequence[str], None] = 'b8d2e6f4a9c1'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
