@@ -9,6 +9,14 @@ from app.utils.logging_config import logger
 from .abstract import DBRepository
 from .search import escape_like
 
+_NAME_INDEX = "uq_insurance_name_lower"
+
+
+def _is_name_conflict(ex: IntegrityError) -> bool:
+    """Return whether the violated constraint is the case-insensitive unique index on the name."""
+    diag = getattr(ex.orig, "diag", None)
+    return _NAME_INDEX in (getattr(diag, "constraint_name", None) or str(ex))
+
 
 class InsuranceRepository(DBRepository):
     """Insurance repository class."""
@@ -53,9 +61,12 @@ class InsuranceRepository(DBRepository):
             self.db.add(insurance)
             self.db.commit()
             self.db.refresh(insurance)
-        except IntegrityError:
+        except IntegrityError as ex:
             self.db.rollback()
-            raise
+            if _is_name_conflict(ex):
+                raise
+            logger.error("Error creating insurance provider due to: %s", ex, exc_info=True)
+            raise DBOperationError("Error creating insurance provider in the database") from ex
         except Exception as ex:
             self.db.rollback()
             logger.error("Error creating insurance provider due to: %s", ex, exc_info=True)
@@ -67,9 +78,12 @@ class InsuranceRepository(DBRepository):
         try:
             self.db.commit()
             self.db.refresh(insurance)
-        except IntegrityError:
+        except IntegrityError as ex:
             self.db.rollback()
-            raise
+            if _is_name_conflict(ex):
+                raise
+            logger.error("Error updating insurance provider %s due to: %s", insurance.id, ex, exc_info=True)
+            raise DBOperationError("Error updating insurance provider in the database") from ex
         except Exception as ex:
             self.db.rollback()
             logger.error("Error updating insurance provider %s due to: %s", insurance.id, ex, exc_info=True)

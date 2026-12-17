@@ -15,6 +15,12 @@ from app.repositories.car_insurance_policy import CarInsurancePolicyRepository
 from app.repositories.insurance import InsuranceRepository
 
 
+class _PgError(Exception):
+    def __init__(self, constraint_name: str):
+        super().__init__("duplicate key value violates unique constraint")
+        self.diag = type("Diag", (), {"constraint_name": constraint_name})()
+
+
 @pytest.fixture
 def policy_db():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -114,3 +120,22 @@ class TestInsurerPolicyQueries:
         with pytest.raises(IntegrityError):
             getattr(InsuranceRepository(db), method)(MagicMock())
         db.rollback.assert_called_once()
+
+    @pytest.mark.parametrize("method", ["create", "update"])
+    def test_duplicated_name_is_read_from_the_constraint_name(self, method):
+        db = MagicMock()
+        db.commit.side_effect = IntegrityError("INSERT", {}, _PgError("uq_insurance_name_lower"))
+
+        with pytest.raises(IntegrityError):
+            getattr(InsuranceRepository(db), method)(MagicMock())
+
+    @pytest.mark.parametrize("method", ["create", "update"])
+    @pytest.mark.parametrize("orig", [Exception("insurance_pkey"), _PgError("insurance_pkey")])
+    def test_any_other_integrity_error_is_a_logged_database_error(self, method, orig):
+        db = MagicMock()
+        db.commit.side_effect = IntegrityError("INSERT", {}, orig)
+
+        with patch("app.repositories.insurance.logger") as logger, pytest.raises(DBOperationError):
+            getattr(InsuranceRepository(db), method)(MagicMock())
+        db.rollback.assert_called_once()
+        logger.error.assert_called_once()
