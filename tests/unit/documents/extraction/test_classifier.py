@@ -96,6 +96,28 @@ class TestShapes:
         assert classify_api_error(403, "PERMISSION_DENIED", "", details).error_class is ProviderErrorClass.QUOTA_OR_BILLING
 
 
+class TestUnrecognizedClientErrors:
+    """Only the codes the API uses for a wrong key, model or setting stop the provider for everyone."""
+
+    @pytest.mark.parametrize(
+        ("code", "status"),
+        [(400, "INVALID_ARGUMENT"), (401, "UNAUTHENTICATED"), (403, "PERMISSION_DENIED"), (404, "NOT_FOUND")],
+    )
+    def test_configuration_codes(self, code, status):
+        info = classify_api_error(code, status, "Something new about the request.", None)
+
+        assert info.error_class is ProviderErrorClass.CONFIGURATION
+
+    @pytest.mark.parametrize(("code", "status"), [(409, "ABORTED"), (499, "CANCELLED"), (422, None), (405, None)])
+    def test_other_client_errors_are_transient(self, code, status):
+        details = {"error": {"details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "3s"}]}}
+
+        info = classify_api_error(code, status, "Something new.", details)
+
+        assert info.error_class is ProviderErrorClass.TRANSIENT
+        assert info.retry_after == 3.0
+
+
 class TestExceptions:
     """Class of the exceptions raised by the extractor."""
 

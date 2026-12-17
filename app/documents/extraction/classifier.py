@@ -18,6 +18,7 @@ INPUT_MESSAGE_PATTERNS = (
 CONTENT_BLOCK_REASONS = frozenset(
     {"SAFETY", "PROHIBITED_CONTENT", "SPII", "BLOCKLIST", "RECITATION", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT"},
 )
+CONFIGURATION_CODES = frozenset({400, 401, 403, 404})
 RETRY_DELAY = re.compile(r"^\s*(\d+(?:\.\d+)?)s\s*$")
 
 
@@ -75,7 +76,10 @@ def _mentions(text: str, markers: tuple[str, ...]) -> bool:
 
 
 def classify_api_error(code: int | None, status: str | None, message: str | None, details: Any) -> ProviderErrorInfo:
-    """Classify a provider HTTP error from its code, status, message and raw error body."""
+    """Classify a provider HTTP error from its code, status, message and raw error body.
+
+    An unrecognized ``400``, ``401``, ``403`` or ``404`` is ``configuration``; any other unrecognized ``4xx`` is ``transient``.
+    """
     body = _error_body(details)
     items = _detail_items(body)
     status = status or body.get("status")
@@ -106,7 +110,9 @@ def classify_api_error(code: int | None, status: str | None, message: str | None
         return ProviderErrorInfo(ProviderErrorClass.QUOTA_OR_BILLING, None, status, reason)
     if code == 413 or (code == 400 and reason is None and _mentions(message, INPUT_MESSAGE_PATTERNS)):
         return ProviderErrorInfo(ProviderErrorClass.INPUT, None, status, reason)
-    return ProviderErrorInfo(ProviderErrorClass.CONFIGURATION, None, status, reason)
+    if code in CONFIGURATION_CODES:
+        return ProviderErrorInfo(ProviderErrorClass.CONFIGURATION, None, status, reason)
+    return ProviderErrorInfo(ProviderErrorClass.TRANSIENT, retry_after, status, reason)
 
 
 def classify_provider_error(exc: Exception) -> ProviderErrorClass:
