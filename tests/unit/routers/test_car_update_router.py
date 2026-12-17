@@ -248,6 +248,7 @@ class TestUpdateCarStatus:
 
         assert response.status_code == 400
         assert "archived" in response.json()["detail"]
+        assert response.json()["code"] == "car_archived"
         assert authorized_client.car_repo.get_by_id(created_car).status == "ARCHIVED"
 
     def test_update_status_invalid_value(self, authorized_client, created_car):
