@@ -4,7 +4,7 @@
 * ``expelled_by`` references ``user.username`` and is set to null when that user is deleted.
 
 Revision ID: b8d2e6f4a9c1
-Revises: e7a3c9d1f5b2
+Revises: f2c6a9d4e8b1
 Create Date: 2026-12-08 16:00:00.000000
 
 """
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = 'b8d2e6f4a9c1'
-down_revision: Union[str, Sequence[str], None] = 'e7a3c9d1f5b2'
+down_revision: Union[str, Sequence[str], None] = 'f2c6a9d4e8b1'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
