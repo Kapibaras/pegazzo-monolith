@@ -178,8 +178,19 @@ class TestAssociateRoles:
         assert response.status_code == 200
         assert all(set(item) == {"id", "name", "surnames", "telephones", "car_count"} for item in response.json())
 
-    @pytest.mark.parametrize("url", [BASE_URL, f"{BASE_URL}/1"])
-    def test_employee_has_no_access(self, employee_authorized_client, url):
-        response = employee_authorized_client.get(url)
+    @pytest.mark.parametrize(
+        ("method", "url", "body"),
+        [
+            ("get", BASE_URL, None),
+            ("post", BASE_URL, {"name": "Carlos", "surnames": "Gomez"}),
+            ("get", f"{BASE_URL}/1", None),
+            ("patch", f"{BASE_URL}/1", {"name": "Juan Carlos"}),
+            ("delete", f"{BASE_URL}/1", None),
+        ],
+    )
+    def test_employee_has_no_access(self, employee_authorized_client, method, url, body):
+        kwargs = {"json": body} if body is not None else {}
+
+        response = getattr(employee_authorized_client, method)(url, **kwargs)
 
         assert response.status_code == 403
