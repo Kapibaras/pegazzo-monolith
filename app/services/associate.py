@@ -30,9 +30,9 @@ class AssociateService:
         user_role: str,
         search: str | None = None,
     ) -> list[AssociateResponseSchema] | list[AssociateSummarySchema]:
-        """List all associates; an administrator only gets their identity and telephones."""
+        """List all associates; only an owner gets `car_count`, every other role gets their identity and telephones."""
         associates = self.repository.list_all(search=search)
-        schema = AssociateSummarySchema if user_role == Role.ADMIN else AssociateResponseSchema
+        schema = AssociateResponseSchema if user_role == Role.OWNER else AssociateSummarySchema
         return [schema.model_validate(associate) for associate in associates]
 
     def get(self, associate_id: int) -> Associate:
