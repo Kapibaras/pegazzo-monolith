@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.enum.document import AnalysisStatus
@@ -37,25 +37,24 @@ class DocumentAnalysisRepository(DBRepository):
             return []
         return self.db.query(DocumentAnalysis).filter(DocumentAnalysis.id.in_(analysis_ids)).all()
 
-    def claim(self, analysis_id: UUID, now: datetime, stale_before: datetime, max_runs: int) -> bool:
+    def claim(self, analysis_id: UUID, now: datetime, stale_before: datetime, max_runs: int, from_status: str) -> bool:
         """Atomically mark an analysis as ``analyzing`` and count the run; return whether this caller got it.
 
-        Claimable: ``uploaded``, ``failed`` or an ``analyzing`` claim started before *stale_before*, with fewer than
-        *max_runs* runs. Commits, so no lock is held while the provider is called.
+        Claimable while it is still *from_status*: ``uploaded``, ``failed`` or an ``analyzing`` claim started before
+        *stale_before*, with fewer than *max_runs* runs. Commits, so no lock is held while the provider is called.
         """
+        if from_status not in {s.value for s in (AnalysisStatus.UPLOADED, AnalysisStatus.FAILED, AnalysisStatus.ANALYZING)}:
+            return False
+        claimable = DocumentAnalysis.status == from_status
+        if from_status == AnalysisStatus.ANALYZING.value:
+            claimable = and_(claimable, DocumentAnalysis.analysis_started_at < stale_before)
         try:
             claimed = (
                 self.db.query(DocumentAnalysis)
                 .filter(
                     DocumentAnalysis.id == analysis_id,
                     DocumentAnalysis.attempts < max_runs,
-                    or_(
-                        DocumentAnalysis.status.in_([AnalysisStatus.UPLOADED.value, AnalysisStatus.FAILED.value]),
-                        and_(
-                            DocumentAnalysis.status == AnalysisStatus.ANALYZING.value,
-                            DocumentAnalysis.analysis_started_at < stale_before,
-                        ),
-                    ),
+                    claimable,
                 )
                 .update(
                     {
@@ -127,8 +126,36 @@ class DocumentAnalysisRepository(DBRepository):
         """End the session's transaction and return its connection to the pool; loaded analyses stay usable."""
         self.db.close()
 
-    def release(self, analysis_id: UUID, claimed_at: datetime) -> None:
-        """Undo a claim whose run did not finish: back to ``uploaded`` with the run refunded (best effort, never raises)."""
+    def refresh_claim(self, analysis: DocumentAnalysis, claimed_at: datetime, now: datetime) -> bool:
+        """Restart the claim time and commit the changes of *analysis* while this run owns the claim; return whether it did."""
+        try:
+            with self.db.no_autoflush:
+                owned = (
+                    self.db.query(DocumentAnalysis)
+                    .filter(
+                        DocumentAnalysis.id == analysis.id,
+                        DocumentAnalysis.status == AnalysisStatus.ANALYZING.value,
+                        DocumentAnalysis.analysis_started_at == claimed_at,
+                    )
+                    .update({DocumentAnalysis.analysis_started_at: now}, synchronize_session=False)
+                )
+            if owned != 1:
+                self.db.rollback()
+                return False
+            self.db.add(analysis)
+            self.db.commit()
+            self.db.refresh(analysis)
+        except Exception as ex:
+            self.db.rollback()
+            logger.error("Error refreshing the claim of document analysis %s: %s", analysis.id, ex)
+            raise DBOperationError("Error updating document analysis in the database") from ex
+        return True
+
+    def release(self, analysis_id: UUID, claimed_at: datetime, status: str, *, refund: bool) -> None:
+        """Undo a claim whose run did not finish: back to *status*, with the run refunded when *refund*.
+
+        Only while the claim is still the caller's; best effort, never raises.
+        """
         try:
             self.db.rollback()
             self.db.query(DocumentAnalysis).filter(
@@ -137,9 +164,9 @@ class DocumentAnalysisRepository(DBRepository):
                 DocumentAnalysis.analysis_started_at == claimed_at,
             ).update(
                 {
-                    DocumentAnalysis.status: AnalysisStatus.UPLOADED.value,
+                    DocumentAnalysis.status: status,
                     DocumentAnalysis.analysis_started_at: None,
-                    DocumentAnalysis.attempts: DocumentAnalysis.attempts - 1,
+                    DocumentAnalysis.attempts: DocumentAnalysis.attempts - (1 if refund else 0),
                 },
                 synchronize_session=False,
             )

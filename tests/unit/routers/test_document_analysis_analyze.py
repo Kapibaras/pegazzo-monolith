@@ -592,8 +592,68 @@ class TestStoredResult:
 
         assert response.status_code == 409
         assert response.json()["code"] == "analysis_attempts_exceeded"
+        assert response.json()["manual_entry_allowed"] is True
         assert authorized_client.document_analysis_repo.analyses[analysis.id].attempts == 3
         assert provider["calls"] == []
+
+    def test_stale_claim_on_the_last_run_is_not_typed_by_an_admin(self, admin_authorized_client):
+        analysis = _analysis(
+            admin_authorized_client,
+            owner="adminuser",
+            status=AnalysisStatus.ANALYZING.value,
+            analysis_started_at=datetime.now(UTC) - timedelta(minutes=5),
+            attempts=3,
+        )
+
+        response = admin_authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 409
+        assert response.json()["manual_entry_allowed"] is False
+
+    def test_fresh_claim_on_the_last_run_is_still_in_progress(self, authorized_client):
+        analysis = _analysis(
+            authorized_client,
+            status=AnalysisStatus.ANALYZING.value,
+            analysis_started_at=datetime.now(UTC),
+            attempts=3,
+        )
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "analysis_in_progress"
+
+    @pytest.mark.usefixtures("storage")
+    def test_claim_lost_while_reading_the_files_does_not_call_the_provider(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+
+        with patch.object(authorized_client.document_analysis_repo, "refresh_claim", return_value=False):
+            response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "analysis_in_progress"
+        assert provider["calls"] == []
+
+    @pytest.mark.usefixtures("storage")
+    def test_claim_is_refreshed_right_before_the_provider_call(self, authorized_client):
+        analysis = _analysis(authorized_client)
+        repo = authorized_client.document_analysis_repo
+        seen = []
+
+        async def fake(_extractor, _files, _declared_type, **_options):
+            seen.append(repo.analyses[analysis.id].analysis_started_at)
+            return _run(_extraction(CIRCULATION_CARD, "circulation_card"))
+
+        with (
+            patch(RETRIES, new=fake),
+            patch.object(repo, "refresh_claim", wraps=repo.refresh_claim) as refresh,
+        ):
+            response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 200
+        claimed_at, refreshed_at = refresh.call_args.args[1:]
+        assert seen == [refreshed_at]
+        assert refreshed_at >= claimed_at
 
 
 class TestPreconditions:
@@ -845,6 +905,56 @@ class TestNewContext:
         assert response.json()["reason"] == "wrong_document"
         assert provider["calls"] == []
 
+    def test_a_related_document_that_was_still_running_is_cross_checked_later(self, authorized_client, provider):
+        card = _analysis(
+            authorized_client,
+            status=AnalysisStatus.ANALYZING.value,
+            analysis_started_at=datetime.now(UTC),
+            result={"status_code": 200, "body": {}, "level1": _stored_level1(CIRCULATION_CARD, "circulation_card")},
+        )
+        policy = _analysis(authorized_client, "insurance_policy")
+        provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
+        body = _body(policy, related_analysis_ids=[str(card.id)])
+        assert authorized_client.post(URL, json=body).status_code == 200
+        card.status = AnalysisStatus.ANALYZED.value
+
+        response = authorized_client.post(URL, json=body)
+
+        assert response.status_code == 422
+        assert (response.json()["reason"], response.json()["fields"]) == ("cross_check_conflict", ["vin"])
+        assert len(provider["calls"]) == 1
+
+    def test_a_conflict_is_cleared_when_the_saved_entity_is_corrected(self, authorized_client, provider):
+        car = Car(id="CAR-1", vin=VIN, plate="SMU123A")
+        authorized_client.car_repo.cars.append(car)
+        policy = _analysis(authorized_client, "insurance_policy")
+        provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
+        body = _body(policy, entity_id="CAR-1")
+        assert authorized_client.post(URL, json=body).json()["reason"] == "cross_check_conflict"
+        car.vin = INSURANCE_POLICY["vin"]
+
+        response = authorized_client.post(URL, json=body)
+
+        assert response.status_code == 200
+        assert len(provider["calls"]) == 1
+        context = authorized_client.document_analysis_repo.analyses[policy.id].result["context"]
+        assert context["entity_values"] == {"plate": "SMU123A", "vin": INSURANCE_POLICY["vin"]}
+
+    def test_entity_columns_that_are_not_cross_checked_keep_the_stored_result(self, authorized_client, provider):
+        car = Car(id="CAR-1", vin=INSURANCE_POLICY["vin"], plate="SMU123A", color="Blanco")
+        authorized_client.car_repo.cars.append(car)
+        policy = _analysis(authorized_client, "insurance_policy")
+        provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
+        body = _body(policy, entity_id="CAR-1")
+        first = authorized_client.post(URL, json=body)
+        car.color = "Negro"
+
+        with patch("app.services.document_analysis.validate_level2") as level2:
+            again = authorized_client.post(URL, json=body)
+
+        assert again.json() == first.json()
+        level2.assert_not_called()
+
     def test_an_analysis_consumed_meanwhile_is_not_overwritten(self, authorized_client, provider):
         policy = _analysis(authorized_client, "insurance_policy")
         provider["runs"].append(_run(_extraction(INSURANCE_POLICY, "insurance_policy")))
@@ -984,19 +1094,139 @@ class TestLogging:
         assert repo.released_connections == 0
         assert len(provider["calls"]) == 1
 
-    def test_unexpected_error_releases_the_claim(self, authorized_client):
+
+@pytest.mark.usefixtures("storage")
+class TestClaimGivenBack:
+    """An error gives the claim back: refunded with the previous status before the provider, charged after it."""
+
+    def test_error_before_the_provider_restores_uploaded(self, authorized_client, provider):
         analysis = _analysis(authorized_client)
 
-        with (
-            patch(RETRIES, side_effect=RuntimeError("boom")),
-            pytest.raises(RuntimeError),
-        ):
+        with patch(DOWNLOAD, side_effect=RuntimeError("storage down")), pytest.raises(RuntimeError):
             authorized_client.post(URL, json=_body(analysis))
 
         stored = authorized_client.document_analysis_repo.analyses[analysis.id]
-        assert stored.status == AnalysisStatus.UPLOADED.value
-        assert stored.attempts == 0
-        assert stored.analysis_started_at is None
+        assert (stored.status, stored.attempts, stored.analysis_started_at) == ("uploaded", 0, None)
+        assert provider["calls"] == []
+
+    def test_error_before_the_provider_keeps_a_failed_analysis_failed(self, authorized_client, provider):
+        analysis = _analysis(
+            authorized_client,
+            status=AnalysisStatus.FAILED.value,
+            reason="provider_unavailable",
+            attempts=1,
+        )
+
+        with patch(DOWNLOAD, side_effect=RuntimeError("storage down")), pytest.raises(RuntimeError):
+            authorized_client.post(URL, json=_body(analysis))
+
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert (stored.status, stored.reason, stored.attempts) == ("failed", "provider_unavailable", 1)
+        assert provider["calls"] == []
+
+    def test_error_before_the_provider_on_a_stale_claim_restores_uploaded(self, authorized_client, provider):
+        analysis = _analysis(
+            authorized_client,
+            status=AnalysisStatus.ANALYZING.value,
+            analysis_started_at=datetime.now(UTC) - timedelta(minutes=5),
+            attempts=1,
+        )
+
+        with patch(DOWNLOAD, side_effect=RuntimeError("storage down")), pytest.raises(RuntimeError):
+            authorized_client.post(URL, json=_body(analysis))
+
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert (stored.status, stored.attempts, stored.analysis_started_at) == ("uploaded", 1, None)
+        assert provider["calls"] == []
+
+    def test_error_refreshing_the_claim_gives_it_back_whichever_time_was_stored(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        repo = authorized_client.document_analysis_repo
+        real_refresh = repo.refresh_claim
+
+        def refresh_then_fail(target, claimed_at, now):
+            real_refresh(target, claimed_at, now)
+            raise RuntimeError("refresh failed after the commit")
+
+        with patch.object(repo, "refresh_claim", side_effect=refresh_then_fail), pytest.raises(RuntimeError):
+            authorized_client.post(URL, json=_body(analysis))
+
+        assert (analysis.status, analysis.attempts, analysis.analysis_started_at) == ("uploaded", 0, None)
+        assert provider["calls"] == []
+
+    def test_error_reading_the_claimed_analysis_gives_the_claim_back(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        repo = authorized_client.document_analysis_repo
+        reads = iter([analysis])
+
+        def get(_analysis_id):
+            try:
+                return next(reads)
+            except StopIteration:
+                raise RuntimeError("db down") from None
+
+        with patch.object(repo, "get", side_effect=get), pytest.raises(RuntimeError):
+            authorized_client.post(URL, json=_body(analysis))
+
+        assert (analysis.status, analysis.attempts, analysis.analysis_started_at) == ("uploaded", 0, None)
+        assert provider["calls"] == []
+
+    def test_claimed_analysis_deleted_meanwhile_is_not_found(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        repo = authorized_client.document_analysis_repo
+        reads = iter([analysis, None])
+
+        with patch.object(repo, "get", side_effect=lambda _analysis_id: next(reads)):
+            response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 404
+        assert (analysis.status, analysis.attempts) == ("uploaded", 0)
+        assert provider["calls"] == []
+
+    def test_unexpected_error_in_the_extraction_is_charged(self, authorized_client):
+        analysis = _analysis(authorized_client)
+
+        with patch(RETRIES, side_effect=RuntimeError("boom")), pytest.raises(RuntimeError):
+            authorized_client.post(URL, json=_body(analysis))
+
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert (stored.status, stored.attempts, stored.analysis_started_at) == ("failed", 1, None)
+
+    @pytest.mark.parametrize("target", ["app.services.document_analysis.validate_level1", "finish"])
+    def test_error_after_a_paid_call_is_charged_and_capped(self, authorized_client, provider, target):
+        analysis = _analysis(authorized_client)
+        repo = authorized_client.document_analysis_repo
+        provider["runs"].extend(_run(_extraction(CIRCULATION_CARD, "circulation_card")) for _ in range(3))
+        broken = (
+            patch.object(repo, "finish", side_effect=RuntimeError("boom"))
+            if target == "finish"
+            else patch(target, side_effect=RuntimeError("boom"))
+        )
+
+        with broken:
+            for _ in range(3):
+                with pytest.raises(RuntimeError):
+                    authorized_client.post(URL, json=_body(analysis))
+            capped = authorized_client.post(URL, json=_body(analysis))
+
+        stored = repo.analyses[analysis.id]
+        assert (stored.status, stored.attempts) == ("failed", 3)
+        assert len(provider["calls"]) == 3
+        assert capped.status_code == 409
+        assert capped.json()["code"] == "analysis_attempts_exceeded"
+        assert capped.json()["manual_entry_allowed"] is True
+
+    def test_error_after_a_run_without_provider_call_is_refunded(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        repo = authorized_client.document_analysis_repo
+        provider["runs"].append(
+            _run(error=ExtractionError("Breaker open", error_class=ProviderErrorClass.CIRCUIT_OPEN), attempts=0),
+        )
+
+        with patch.object(repo, "finish", side_effect=RuntimeError("boom")), pytest.raises(RuntimeError):
+            authorized_client.post(URL, json=_body(analysis))
+
+        assert (repo.analyses[analysis.id].status, repo.analyses[analysis.id].attempts) == ("uploaded", 0)
 
 
 class TestDownload:

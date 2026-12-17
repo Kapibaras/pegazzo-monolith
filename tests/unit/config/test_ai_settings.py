@@ -133,13 +133,18 @@ class TestValidateAISettings:
         assert FAKE_KEY not in str(exc.value)
 
     def test_rejects_a_budget_that_outlives_the_claim(self, ai_settings):
-        ai_settings.setattr(AI, "RETRY_BUDGET_SECONDS", 95.0)
+        ai_settings.setattr(AI, "RETRY_BUDGET_SECONDS", 120.0)
 
         with pytest.raises(ValueError, match="below the claim expiry") as exc:
             validate_ai_settings()
         assert FAKE_KEY not in str(exc.value)
 
     def test_accepts_budget_equal_to_timeout(self):
+        validate_ai_settings()
+
+    def test_storage_time_is_not_counted_since_the_claim_is_refreshed_before_the_provider(self, ai_settings):
+        ai_settings.setattr(AI, "RETRY_BUDGET_SECONDS", 100.0)
+
         validate_ai_settings()
 
     @pytest.mark.parametrize("size", [0, -5])

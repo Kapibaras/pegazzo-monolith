@@ -182,6 +182,10 @@ def _as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
+def _analyzed_at(analysis: DocumentAnalysis) -> datetime:
+    return _as_utc(analysis.analyzed_at) if analysis.analyzed_at else datetime.min.replace(tzinfo=UTC)
+
+
 def _store_usage(analysis: DocumentAnalysis, run: ExtractionRun, model_version: str | None) -> None:
     """Add the usage of *run* to the totals of every run and append its provider calls; duration is the last run's."""
     analysis.model_version = model_version or analysis.model_version
@@ -196,20 +200,53 @@ def _store_usage(analysis: DocumentAnalysis, run: ExtractionRun, model_version: 
     analysis.analyzed_at = datetime.now(UTC)
 
 
-def context_fingerprint(data: AnalyzeRequestSchema) -> dict[str, Any]:
-    """Return what a level-2 result depends on besides the document: the form, the entity and the related analyses."""
-    related = sorted({str(i) for i in data.related_analysis_ids if i != data.analysis_id})
-    return {"entity_type": data.entity_type.value, "entity_id": data.entity_id, "related_analysis_ids": related}
+def _cross_checked_keys(declared_type: str) -> list[str]:
+    keys: set[str] = set()
+    for check in (get_doc_type_spec(declared_type) or {}).get("validation", {}).get("cross_checks", []):
+        entity_keys = check.get("entity") or []
+        keys.update([entity_keys] if isinstance(entity_keys, str) else entity_keys)
+    return sorted(keys)
 
 
-def _reevaluable(analysis: DocumentAnalysis, data: AnalyzeRequestSchema) -> bool:
-    """Whether a stored result was validated for another context and only depends on it (never the document)."""
-    result = analysis.result or {}
-    if result.get("level1") is None or result.get("context") == context_fingerprint(data):
+def context_fingerprint(
+    data: AnalyzeRequestSchema,
+    entity: dict[str, Any] | None,
+    used_analysis_ids: list[str],
+) -> dict[str, Any]:
+    """Return what a level-2 result depends on besides the document.
+
+    The form, the related analyses that were used and the entity values compared by the cross-checks of the type.
+    """
+    values = (
+        {key: None if entity.get(key) is None else str(entity[key]) for key in _cross_checked_keys(data.declared_type)}
+        if entity is not None
+        else {}
+    )
+    return {
+        "entity_type": data.entity_type.value,
+        "entity_id": data.entity_id,
+        "related_analysis_ids": sorted(used_analysis_ids),
+        "entity_values": values,
+    }
+
+
+def _revalidatable(analysis: DocumentAnalysis) -> bool:
+    """Whether a stored result only depends on its context (never the document), so another context validates it again."""
+    if (analysis.result or {}).get("level1") is None:
         return False
     if analysis.status == AnalysisStatus.ANALYZED.value:
         return True
     return analysis.status == AnalysisStatus.REJECTED.value and analysis.reason == RejectionReason.CROSS_CHECK_CONFLICT
+
+
+def _stale_without_runs(analysis: DocumentAnalysis, stale_before: datetime) -> bool:
+    """Whether a run died holding the last claim: a stale ``analyzing`` row with no runs left counts as ``failed``."""
+    started = analysis.analysis_started_at
+    return (
+        analysis.status == AnalysisStatus.ANALYZING.value
+        and (started is None or _as_utc(started) < stale_before)
+        and (analysis.attempts or 0) >= AI.MAX_ANALYSIS_RUNS
+    )
 
 
 def _stored_extraction(analysis: DocumentAnalysis) -> ExtractionResult:
@@ -232,13 +269,16 @@ def _stored_extraction(analysis: DocumentAnalysis) -> ExtractionResult:
 
 @dataclass
 class ClaimedAnalysis:
-    """An analysis claimed by this request, with what its run needs."""
+    """An analysis claimed by this request, with what its run needs and the status to give back if it does not run."""
 
-    analysis: DocumentAnalysis
+    analysis_id: uuid.UUID
+    previous_status: str
     claimed_at: datetime
     stale_before: datetime
     entity: dict[str, Any] | None
     siblings: dict[str, Level1Result]
+    context: dict[str, Any]
+    analysis: DocumentAnalysis | None = None
     files: list[ExtractionFile] = field(default_factory=list)
     outcome: AnalysisOutcome | None = None
 
@@ -287,6 +327,8 @@ class AnalysisLog:
 def _can_be_entered_manually(analysis: DocumentAnalysis) -> bool:
     if analysis.status == AnalysisStatus.FAILED.value:
         return True
+    if _stale_without_runs(analysis, datetime.now(UTC) - timedelta(seconds=AnalysisConfig.CLAIM_STALE_SECONDS)):
+        return True
     return analysis.status == AnalysisStatus.REJECTED.value and analysis.reason not in NO_MANUAL_ENTRY_REASONS
 
 
@@ -324,10 +366,10 @@ class DocumentAnalysisService:
                     self.context.extractor,
                     claimed.files,
                     data.declared_type,
-                    analysis_id=str(claimed.analysis.id),
+                    analysis_id=str(claimed.analysis_id),
                 )
             except Exception as ex:
-                await anyio.to_thread.run_sync(self._abort, claimed, log, started, ex)
+                await anyio.to_thread.run_sync(self._abort, claimed, log, started, ex, True)
                 raise
             log.step("extraction", step)
             log.attempts = run.attempts
@@ -346,8 +388,12 @@ class DocumentAnalysisService:
             raise AnalysisNotFoundException(data.analysis_id)
         self._check_request(analysis, data)
 
-        if _reevaluable(analysis, data):
-            return self._reevaluate(analysis, data, caller, log, started)
+        if _revalidatable(analysis):
+            entity = self._entity(data)
+            siblings, used = self._siblings(data, caller)
+            context = context_fingerprint(data, entity, used)
+            if analysis.result.get("context") != context:
+                return self._reevaluate(analysis, data, caller, log, started, entity, siblings, context)
 
         now = datetime.now(UTC)
         stale_before = now - timedelta(seconds=AnalysisConfig.CLAIM_STALE_SECONDS)
@@ -358,25 +404,55 @@ class DocumentAnalysisService:
         step = time.monotonic()
         self._check_files(analysis)
         entity = self._entity(data)
-        siblings = self._siblings(data, caller)
+        siblings, used = self._siblings(data, caller)
+        context = context_fingerprint(data, entity, used)
         log.step("preconditions", step)
 
-        if not self.repository.claim(analysis.id, now, stale_before, AI.MAX_ANALYSIS_RUNS):
-            current = self.repository.get(analysis.id)
+        previous_status = analysis.status
+        if not self.repository.claim(data.analysis_id, now, stale_before, AI.MAX_ANALYSIS_RUNS, previous_status):
+            current = self.repository.get(data.analysis_id)
             settled = self._settled(current, stale_before, caller, log, started) if current is not None else None
             if settled is not None:
                 return settled
-            raise AnalysisInProgressException(analysis.id)
-        analysis = self.repository.get(analysis.id)
+            raise AnalysisInProgressException(data.analysis_id)
 
-        claimed = ClaimedAnalysis(analysis, now, stale_before, entity, siblings)
+        claimed = ClaimedAnalysis(
+            data.analysis_id,
+            AnalysisStatus.FAILED.value if previous_status == AnalysisStatus.FAILED.value else AnalysisStatus.UPLOADED.value,
+            now,
+            stale_before,
+            entity,
+            siblings,
+            context,
+        )
         try:
-            claimed.files, claimed.outcome = self._read_files(analysis, data, log)
+            claimed.analysis = self._claimed_analysis(data.analysis_id)
+            claimed.files, claimed.outcome = self._read_files(claimed.analysis, data, log)
+            if claimed.outcome is None:
+                self._refresh_claim(claimed)
         except Exception as ex:
-            self._abort(claimed, log, started, ex)
+            self._abort(claimed, log, started, ex, False)
             raise
         self.repository.release_connection()
         return claimed
+
+    def _claimed_analysis(self, analysis_id: uuid.UUID) -> DocumentAnalysis:
+        analysis = self.repository.get(analysis_id)
+        if analysis is None:
+            raise AnalysisNotFoundException(analysis_id)
+        return analysis
+
+    def _refresh_claim(self, claimed: "ClaimedAnalysis") -> None:
+        """Restart the claim time right before the provider call; a lost claim raises in progress."""
+        refreshed_at = datetime.now(UTC)
+        try:
+            owned = self.repository.refresh_claim(claimed.analysis, claimed.claimed_at, refreshed_at)
+        except Exception:
+            self.repository.release(claimed.analysis_id, refreshed_at, claimed.previous_status, refund=True)
+            raise
+        if not owned:
+            raise AnalysisInProgressException(claimed.analysis_id)
+        claimed.claimed_at = refreshed_at
 
     def _complete(
         self,
@@ -395,7 +471,7 @@ class DocumentAnalysisService:
             stored = self.repository.finish(analysis, claimed.claimed_at)
             log.step("persist", step)
         except Exception as ex:
-            self._abort(claimed, log, started, ex)
+            self._abort(claimed, log, started, ex, run is not None and run.attempts > 0)
             raise
         if not stored:
             logger.warning("Analysis %s lost its claim while running; the newer state is kept", analysis.id)
@@ -408,8 +484,19 @@ class DocumentAnalysisService:
         log.emit(started, analysis.status, outcome.status_code)
         return respond(outcome, caller.role, analysis.status, analysis.reason)
 
-    def _abort(self, claimed: "ClaimedAnalysis", log: "AnalysisLog", started: float, error: Exception) -> None:
-        self.repository.release(claimed.analysis.id, claimed.claimed_at)
+    def _abort(
+        self,
+        claimed: "ClaimedAnalysis",
+        log: "AnalysisLog",
+        started: float,
+        error: Exception,
+        provider_called: bool,
+    ) -> None:
+        """Give the claim back after an error: refunded when the provider was not called, else ``failed`` and charged."""
+        if provider_called:
+            self.repository.release(claimed.analysis_id, claimed.claimed_at, AnalysisStatus.FAILED.value, refund=False)
+        else:
+            self.repository.release(claimed.analysis_id, claimed.claimed_at, claimed.previous_status, refund=True)
         log.emit(started, "error", getattr(error, "status_code", 500))
 
     def _reevaluate(
@@ -419,14 +506,15 @@ class DocumentAnalysisService:
         caller: AuthUser,
         log: "AnalysisLog",
         started: float,
+        entity: dict[str, Any] | None,
+        siblings: dict[str, Level1Result],
+        context: dict[str, Any],
     ) -> AnalysisOutcome:
         """Validate the stored level 1 again with the context of this request, without calling the provider."""
         expected_status = analysis.status
-        entity = self._entity(data)
-        siblings = self._siblings(data, caller)
         level1 = Level1Result.from_dict(analysis.result["level1"])
         extraction = _stored_extraction(analysis)
-        outcome = self._apply_validation(analysis, data, level1, extraction, entity, siblings)
+        outcome = self._apply_validation(analysis, data, level1, extraction, entity, siblings, context)
         if not self.repository.store_reevaluation(analysis, expected_status):
             current = self.repository.get(analysis.id)
             if current is None:
@@ -465,7 +553,8 @@ class DocumentAnalysisService:
                 ),
             )
             log.emit(started, "attempts_exceeded", outcome.status_code)
-            return respond(outcome, caller.role, analysis.status, analysis.reason)
+            status = AnalysisStatus.FAILED.value if _stale_without_runs(analysis, stale_before) else analysis.status
+            return respond(outcome, caller.role, status, analysis.reason)
         return None
 
     @staticmethod
@@ -494,7 +583,8 @@ class DocumentAnalysisService:
             raise EntityNotFoundException(data.entity_type.value, data.entity_id)
         return {column.key: getattr(entity, column.key) for column in sa_inspect(entity).mapper.column_attrs}
 
-    def _siblings(self, data: AnalyzeRequestSchema, caller: AuthUser) -> dict[str, Level1Result]:
+    def _siblings(self, data: AnalyzeRequestSchema, caller: AuthUser) -> tuple[dict[str, Level1Result], list[str]]:
+        """Return the level 1 of the newest usable related analysis of each type and the ids of those used."""
         ids = [i for i in dict.fromkeys(data.related_analysis_ids) if i != data.analysis_id]
         usable = [
             a
@@ -506,17 +596,15 @@ class DocumentAnalysisService:
         ignored = len(ids) - len(usable)
         if ignored:
             logger.info("Analysis %s ignored %d related analyses", data.analysis_id, ignored)
-        siblings: dict[str, Level1Result] = {}
-        newest: dict[str, datetime] = {}
+        chosen: dict[str, DocumentAnalysis] = {}
         for related in usable:
-            analyzed_at = _as_utc(related.analyzed_at) if related.analyzed_at else datetime.min.replace(tzinfo=UTC)
-            if related.declared_type in siblings:
+            if related.declared_type in chosen:
                 logger.info("Analysis %s has several related %s analyses", data.analysis_id, related.declared_type)
-                if analyzed_at <= newest[related.declared_type]:
+                if _analyzed_at(related) <= _analyzed_at(chosen[related.declared_type]):
                     continue
-            siblings[related.declared_type] = Level1Result.from_dict(related.result["level1"])
-            newest[related.declared_type] = analyzed_at
-        return siblings
+            chosen[related.declared_type] = related
+        siblings = {doc_type: Level1Result.from_dict(a.result["level1"]) for doc_type, a in chosen.items()}
+        return siblings, [str(a.id) for a in chosen.values()]
 
     def _read_files(
         self,
@@ -567,7 +655,15 @@ class DocumentAnalysisService:
         level1 = validate_level1(result, data.declared_type)
         analysis.detected_type = result.detected_type
         _store_usage(analysis, run, result.model_version)
-        outcome = self._apply_validation(analysis, data, level1, result, claimed.entity, claimed.siblings)
+        outcome = self._apply_validation(
+            analysis,
+            data,
+            level1,
+            result,
+            claimed.entity,
+            claimed.siblings,
+            claimed.context,
+        )
         log.step("validation", step)
         return outcome
 
@@ -579,6 +675,7 @@ class DocumentAnalysisService:
         extraction: ExtractionResult,
         entity: dict[str, Any] | None,
         siblings: dict[str, Level1Result],
+        context: dict[str, Any],
     ) -> AnalysisOutcome:
         """Run level 2 for the context of *data* and store its outcome, level 1 and the context in the analysis."""
         validation = validate_level2(
@@ -595,7 +692,7 @@ class DocumentAnalysisService:
             "unreadable_fields": extraction.unreadable_fields,
             "expiry_source": extraction.expiry_source.value,
             "level1": level1.to_dict(),
-            "context": context_fingerprint(data),
+            "context": context,
         }
         if validation.acceptable:
             analysis.status = AnalysisStatus.ANALYZED.value

@@ -81,7 +81,12 @@ def request_analysis_upload_url(
                 "`related_analysis_ids` change. An invalid request body also returns `422`, with only `detail`."
             ),
         },
-        500: {"description": "Unexpected error, with only `detail`. The analysis can be analyzed again."},
+        500: {
+            "description": (
+                "Unexpected error, with only `detail`. The analysis can be analyzed again; the run counts when the "
+                "provider was already called."
+            ),
+        },
         503: {
             "model": AnalysisUnavailableSchema,
             "description": (

@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -406,6 +406,23 @@ class TestManualEntry:
     @pytest.mark.parametrize("status", ["uploaded", "analyzed"])
     def test_only_failed_or_rejected(self, analysis_db, service, status):
         analysis = _analysis(analysis_db, status=status)
+
+        with pytest.raises(ManualEntryNotAllowedException):
+            _promote(service, manual=[analysis.id])
+
+    def test_owner_after_a_run_that_died_on_the_last_claim(self, analysis_db, service):
+        long_ago = datetime.now(UTC) - timedelta(minutes=10)
+        analysis = _analysis(analysis_db, status="analyzing", attempts=3, analysis_started_at=long_ago)
+
+        result = _promote(service, manual=[analysis.id])
+
+        assert result.documents[0].status == "not_analyzed"
+        assert analysis.status == "consumed"
+
+    @pytest.mark.parametrize(("attempts", "minutes_ago"), [(3, 0), (2, 10)])
+    def test_not_while_a_run_may_still_finish_or_be_claimed(self, analysis_db, service, attempts, minutes_ago):
+        started = datetime.now(UTC) - timedelta(minutes=minutes_ago)
+        analysis = _analysis(analysis_db, status="analyzing", attempts=attempts, analysis_started_at=started)
 
         with pytest.raises(ManualEntryNotAllowedException):
             _promote(service, manual=[analysis.id])
