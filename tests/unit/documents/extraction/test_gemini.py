@@ -12,8 +12,8 @@ from google.genai import types
 
 from app.config import AI
 from app.documents.extraction import get_document_extractor
-from app.documents.extraction.base import ExtractionFile, ExtractionOptions
-from app.documents.extraction.errors import ExtractionError, ProviderUnavailableError
+from app.documents.extraction.base import ExtractionFile, ExtractionOptions, PreparedFile
+from app.documents.extraction.errors import ExtractionError, ProviderErrorClass, ProviderUnavailableError
 from app.documents.extraction.gemini import GeminiExtractor, build_response_schema, estimate_cost, parse_output
 from app.enum.document import ExpirySource
 
@@ -200,18 +200,18 @@ class TestParseOutput:
         assert parsed.unreadable_fields == []
 
     @pytest.mark.parametrize("text", ["not json", "", "[1, 2]", '"text"'])
-    def test_invalid_output(self, text):
-        with pytest.raises(ExtractionError):
+    def test_invalid_output_is_retryable(self, text):
+        with pytest.raises(ProviderUnavailableError):
             parse_output(text, "ine")
 
 
 class TestResponseErrors:
-    """Unusable responses are not retryable."""
+    """Malformed or empty responses are retryable; truncated and blocked ones are not."""
 
-    def test_invalid_json(self, extractor, genai_client, response_factory, jpeg):
+    def test_invalid_json_is_retryable(self, extractor, genai_client, response_factory, jpeg):
         genai_client.aio.models.generate_content.return_value = response_factory("{not json")
 
-        with pytest.raises(ExtractionError, match="invalid JSON"):
+        with pytest.raises(ProviderUnavailableError, match="invalid JSON"):
             _extract(extractor, [ExtractionFile(jpeg, "image/jpeg")])
 
     def test_truncated(self, extractor, genai_client, response_factory, jpeg):
@@ -220,13 +220,15 @@ class TestResponseErrors:
             finish=types.FinishReason.MAX_TOKENS,
         )
 
-        with pytest.raises(ExtractionError, match="truncated"):
+        with pytest.raises(ExtractionError, match="truncated") as exc_info:
             _extract(extractor, [ExtractionFile(jpeg, "image/jpeg")])
 
-    def test_no_candidates(self, extractor, genai_client, jpeg):
+        assert exc_info.value.error_class is ProviderErrorClass.OUTPUT_LIMIT
+
+    def test_no_candidates_is_retryable(self, extractor, genai_client, jpeg):
         genai_client.aio.models.generate_content.return_value = types.GenerateContentResponse(candidates=[])
 
-        with pytest.raises(ExtractionError, match="no candidates"):
+        with pytest.raises(ProviderUnavailableError, match="no candidates"):
             _extract(extractor, [ExtractionFile(jpeg, "image/jpeg")])
 
     def test_blocked(self, extractor, genai_client, jpeg):
@@ -234,8 +236,55 @@ class TestResponseErrors:
             prompt_feedback=types.GenerateContentResponsePromptFeedback(block_reason=types.BlockedReason.SAFETY),
         )
 
-        with pytest.raises(ExtractionError, match="blocked"):
+        with pytest.raises(ExtractionError, match="blocked") as exc_info:
             _extract(extractor, [ExtractionFile(jpeg, "image/jpeg")])
+
+        assert exc_info.value.error_class is ProviderErrorClass.CONTENT_BLOCKED
+        assert exc_info.value.provider_reason == "SAFETY"
+
+    @pytest.mark.parametrize(
+        "finish",
+        [types.FinishReason.SAFETY, types.FinishReason.SPII, types.FinishReason.IMAGE_PROHIBITED_CONTENT],
+    )
+    def test_response_blocked_by_finish_reason(self, extractor, genai_client, response_factory, jpeg, finish):
+        genai_client.aio.models.generate_content.return_value = response_factory(INE_OUTPUT, finish=finish)
+
+        with pytest.raises(ExtractionError, match="blocked") as exc_info:
+            _extract(extractor, [ExtractionFile(jpeg, "image/jpeg")])
+
+        assert exc_info.value.error_class is ProviderErrorClass.CONTENT_BLOCKED
+        assert exc_info.value.provider_reason == finish.name
+
+    def test_prepared_files_are_sent_as_they_are(self, extractor, genai_client, response_factory, jpeg):
+        genai_client.aio.models.generate_content.return_value = response_factory(INE_OUTPUT)
+        prepared = (PreparedFile(data=jpeg, mime_type="image/jpeg", pages=None, pages_sent=1),)
+
+        with patch("app.documents.extraction.gemini.prepare_files") as prepare:
+            result = _extract(
+                extractor,
+                [ExtractionFile(b"ignored", "image/jpeg")],
+                options=ExtractionOptions(prepared=prepared),
+            )
+
+        prepare.assert_not_called()
+        assert result.pages_sent == 1
+        assert _call_kwargs(genai_client)["contents"][1].inline_data.data == jpeg
+
+    def test_other_finish_reason_without_output_is_retryable(self, extractor, genai_client, response_factory, jpeg):
+        genai_client.aio.models.generate_content.return_value = response_factory("", finish=types.FinishReason.OTHER)
+
+        with pytest.raises(ProviderUnavailableError):
+            _extract(extractor, [ExtractionFile(jpeg, "image/jpeg")])
+
+    def test_other_finish_reason_with_output_is_parsed(self, extractor, genai_client, response_factory, jpeg):
+        genai_client.aio.models.generate_content.return_value = response_factory(
+            INE_OUTPUT,
+            finish=types.FinishReason.OTHER,
+        )
+
+        result = _extract(extractor, [ExtractionFile(jpeg, "image/jpeg")])
+
+        assert result.detected_type == INE_OUTPUT["detected_type"]
 
 
 class TestErrorMapping:
@@ -259,7 +308,12 @@ class TestErrorMapping:
 
     @pytest.mark.parametrize(
         "error",
-        [TimeoutError(), httpx.ReadTimeout("read timeout"), httpx.ConnectError("connection refused")],
+        [
+            TimeoutError(),
+            httpx.ReadTimeout("read timeout"),
+            httpx.ConnectError("connection refused"),
+            httpx.TooManyRedirects("too many redirects"),
+        ],
     )
     def test_timeouts_and_connection_errors(self, extractor, genai_client, jpeg, error):
         genai_client.aio.models.generate_content.side_effect = error
@@ -377,12 +431,14 @@ class TestCallLog:
         genai_client.aio.models.generate_content.return_value = response_factory("nope")
         caplog.set_level(logging.INFO)
 
-        with pytest.raises(ExtractionError):
+        with pytest.raises(ProviderUnavailableError) as exc_info:
             _extract(extractor, [ExtractionFile(jpeg, "image/jpeg")])
 
         [entry] = self._entries(caplog)
-        assert entry["outcome"] == "extraction_error"
+        assert entry["outcome"] == "provider_unavailable"
+        assert entry["error_class"] == "transient"
         assert entry["input_tokens"] == 1000
+        assert exc_info.value.input_tokens == 1000
 
 
 class TestCost:

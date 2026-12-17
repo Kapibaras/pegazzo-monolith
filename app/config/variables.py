@@ -56,9 +56,11 @@ class AI:
 
     GOOGLE_API_KEY: str = os.getenv("GOOGLE_API_KEY", "")
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL") or "gemini-3.6-flash"
-    GEMINI_TIMEOUT_SECONDS: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS") or "20")
+    GEMINI_TIMEOUT_SECONDS: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS") or "30")
     MAX_DOCUMENT_BYTES: int = int(os.getenv("AI_MAX_DOCUMENT_BYTES") or "15728640")
-    RETRY_BUDGET_SECONDS: float = float(os.getenv("AI_RETRY_BUDGET_SECONDS") or "20")
+    RETRY_BUDGET_SECONDS: float = float(os.getenv("AI_RETRY_BUDGET_SECONDS") or "55")
+    MAX_CONCURRENT_CALLS: int = int(os.getenv("AI_MAX_CONCURRENT_CALLS") or "4")
+    MAX_ANALYSIS_RUNS: int = int(os.getenv("AI_MAX_ANALYSIS_RUNS") or "3")
 
 
 class AUTHORIZATION:

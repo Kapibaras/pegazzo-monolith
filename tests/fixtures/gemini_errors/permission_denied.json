@@ -1,0 +1,16 @@
+{
+  "source": "synthetic",
+  "captured_on": null,
+  "code": 403,
+  "status": "PERMISSION_DENIED",
+  "message": "Method doesn't allow unregistered callers (callers without established identity).",
+  "details": {
+    "error": {
+      "code": 403,
+      "message": "Method doesn't allow unregistered callers (callers without established identity).",
+      "status": "PERMISSION_DENIED"
+    }
+  },
+  "expected_class": "configuration",
+  "note": "Built from the documented error format; not triggered against the API."
+}

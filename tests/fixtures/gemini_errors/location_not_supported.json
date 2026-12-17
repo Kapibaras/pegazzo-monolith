@@ -1,0 +1,16 @@
+{
+  "source": "synthetic",
+  "captured_on": null,
+  "code": 400,
+  "status": "FAILED_PRECONDITION",
+  "message": "User location is not supported for the API use.",
+  "details": {
+    "error": {
+      "code": 400,
+      "message": "User location is not supported for the API use.",
+      "status": "FAILED_PRECONDITION"
+    }
+  },
+  "expected_class": "configuration",
+  "note": "Built from the documented error format; not triggered against the API."
+}

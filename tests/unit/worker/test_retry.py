@@ -1,9 +1,12 @@
 """Tests for the retry policy helper."""
 
+import subprocess
+import sys
 from unittest.mock import patch
 
 import pytest
 
+from app.documents.extraction import errors
 from app.worker.retry import (
     BUDGET_SECONDS,
     BudgetExhaustedError,
@@ -130,3 +133,29 @@ class TestNonRetryableErrors:
 
         with pytest.raises(ValueError, match="not a provider error"):
             with_retries(bad_fn)
+
+
+class TestSingleErrorClass:
+    """The worker and the extractor share one ProviderUnavailableError."""
+
+    def test_worker_retries_the_extraction_error(self):
+        calls = []
+
+        def flaky():
+            calls.append(1)
+            if len(calls) == 1:
+                raise errors.ProviderUnavailableError("temporary", status_code=503)
+            return "ok"
+
+        with patch("app.worker.retry.time.sleep"):
+            assert with_retries(flaky) == "ok"
+        assert ProviderUnavailableError is errors.ProviderUnavailableError
+
+    def test_worker_retry_does_not_load_the_provider_stack(self):
+        code = (
+            "import sys, app.worker.retry; "
+            "loaded = [m for m in sys.modules if m.startswith(('google.genai', 'pypdf', 'app.documents'))]; "
+            "print(','.join(loaded))"
+        )
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+        assert result.stdout.strip() == ""

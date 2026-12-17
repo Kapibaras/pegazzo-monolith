@@ -1,6 +1,8 @@
 from fastapi import Depends
 from fastapi_jwt_auth import AuthJWT
 
+from app.documents.extraction import get_document_extractor
+from app.documents.quality import get_quality_gate
 from app.services import (
     AssociateService,
     AuthService,
@@ -17,6 +19,7 @@ from app.services import (
     InsuranceService,
     UserService,
 )
+from app.services.document_analysis import AnalysisContext, entity_loader
 
 from .repository_factory import RepositoryFactory
 
@@ -122,15 +125,28 @@ class ServiceFactory:
     def document_analysis_service(
         repository=Depends(RepositoryFactory.document_analysis_repository),
         document_repository=Depends(RepositoryFactory.document_repository),
+        car_repository=Depends(RepositoryFactory.car_repository),
+        driver_repository=Depends(RepositoryFactory.driver_repository),
+        guarantor_repository=Depends(RepositoryFactory.guarantor_repository),
+        insurance_repository=Depends(RepositoryFactory.insurance_repository),
+        extractor=Depends(get_document_extractor),
+        quality_gate=Depends(get_quality_gate),
     ):
         """Provide an instance of DocumentAnalysisService.
 
-        Both repositories receive the same request session (FastAPI caches ``get_db`` per request), so a promotion
-        and the section that triggers it share one transaction.
+        All repositories receive the same request session (FastAPI caches ``get_db`` per request), so a promotion
+        and the section that triggers it share one transaction. The extractor and the quality gate are shared by the
+        process.
 
         Yields:DocumentAnalysisService: An instance of DocumentAnalysisService.
         """
-        yield DocumentAnalysisService(repository, document_repository)
+        context = AnalysisContext(
+            extractor=extractor,
+            quality_gate=quality_gate,
+            load_entity=entity_loader(car_repository, driver_repository, guarantor_repository),
+            insurer_catalog=lambda: [(insurer.id, insurer.name) for insurer in insurance_repository.list_all()],
+        )
+        yield DocumentAnalysisService(repository, document_repository, context)
 
     @staticmethod
     def image_service(repository=Depends(RepositoryFactory.image_repository)):
