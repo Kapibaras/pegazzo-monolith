@@ -6,6 +6,7 @@ from app.services import (
     AuthService,
     BalanceService,
     CarFolioService,
+    CarInsurancePolicyService,
     CarModelService,
     CarService,
     DocumentAnalysisService,
@@ -148,6 +149,14 @@ class ServiceFactory:
     ):
         """Provide an instance of DriverService."""
         yield DriverService(repository)
+
+    @staticmethod
+    def car_insurance_policy_service(
+        repository=Depends(RepositoryFactory.car_insurance_policy_repository),
+        car_repository=Depends(RepositoryFactory.car_repository),
+    ):
+        """Provide an instance of CarInsurancePolicyService."""
+        yield CarInsurancePolicyService(repository, car_repository)
 
     @staticmethod
     def garage_service(

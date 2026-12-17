@@ -24,10 +24,6 @@ BASE_PAYLOAD = {
     "batteryDate": (datetime.now(UTC) + timedelta(days=30)).isoformat(),
     "legalOwnerName": "Juan",
     "legalOwnerSurnames": "García López",
-    "insuranceProviderId": 1,
-    "policyNumber": "POL-001",
-    "policyExpirationDate": (datetime.now(UTC) + timedelta(days=365)).isoformat(),
-    "policyType": "FULL",
 }
 
 _FINANCING_FIELDS = {

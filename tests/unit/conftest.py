@@ -12,6 +12,7 @@ from app.models.users import User
 from tests.mocks import (
     AssociateRepositoryMock,
     BalanceRepositoryMock,
+    CarInsurancePolicyRepositoryMock,
     CarModelRepositoryMock,
     CarRepositoryMock,
     DocumentAnalysisRepositoryMock,
@@ -32,6 +33,7 @@ balance_repo_mock = BalanceRepositoryMock()
 insurance_repo_mock = InsuranceRepositoryMock()
 associate_repo_mock = AssociateRepositoryMock()
 car_repo_mock = CarRepositoryMock()
+car_insurance_policy_repo_mock = CarInsurancePolicyRepositoryMock(car_repo_mock)
 car_model_repo_mock = CarModelRepositoryMock()
 document_repo_mock = DocumentRepositoryMock()
 document_analysis_repo_mock = DocumentAnalysisRepositoryMock()
@@ -57,6 +59,7 @@ def reset_state():
     insurance_repo_mock.reset()
     associate_repo_mock.reset()
     car_repo_mock.reset()
+    car_insurance_policy_repo_mock.reset()
     car_model_repo_mock.reset()
     document_repo_mock.reset()
     document_analysis_repo_mock.reset()
@@ -70,6 +73,7 @@ def reset_state():
     insurance_repo_mock.reset()
     associate_repo_mock.reset()
     car_repo_mock.reset()
+    car_insurance_policy_repo_mock.reset()
     car_model_repo_mock.reset()
     document_repo_mock.reset()
     document_analysis_repo_mock.reset()
@@ -86,6 +90,7 @@ def _dependency_overrides():
         RepositoryFactory.insurance_repository: lambda: insurance_repo_mock,
         RepositoryFactory.associate_repository: lambda: associate_repo_mock,
         RepositoryFactory.car_repository: lambda: car_repo_mock,
+        RepositoryFactory.car_insurance_policy_repository: lambda: car_insurance_policy_repo_mock,
         RepositoryFactory.car_model_repository: lambda: car_model_repo_mock,
         RepositoryFactory.document_repository: lambda: document_repo_mock,
         RepositoryFactory.document_analysis_repository: lambda: document_analysis_repo_mock,
@@ -102,6 +107,7 @@ def _attach_repos(client):
     client.insurance_repo = insurance_repo_mock
     client.associate_repo = associate_repo_mock
     client.car_repo = car_repo_mock
+    client.policy_repo = car_insurance_policy_repo_mock
     client.car_model_repo = car_model_repo_mock
     client.document_repo = document_repo_mock
     client.document_analysis_repo = document_analysis_repo_mock

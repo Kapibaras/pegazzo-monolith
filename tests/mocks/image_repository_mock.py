@@ -1,9 +1,7 @@
 from datetime import UTC, datetime
 
-from app.models.car import Car, Insurance
+from app.models.car import Car
 from app.models.driver import Driver
-
-_DEFAULT_INSURANCE = Insurance(id=1, name="AXA", telephones=["+521234567890"])
 
 
 def _default_car() -> Car:
@@ -31,10 +29,6 @@ def _default_car() -> Car:
         legal_owner_surnames="Ramirez",
         battery_model="BAT001",
         battery_serial_number="BATSER001",
-        policy_number="POL001",
-        insurance_provider_id=1,
-        insurance_provider=_DEFAULT_INSURANCE,
-        policy_type="full",
         is_financed_liquidated=True,
         agency_image=None,
         photos=[],
