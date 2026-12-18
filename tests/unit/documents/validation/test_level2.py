@@ -307,6 +307,21 @@ class TestIneAndLicence:
         assert result.expiry_date == "2033-12-31"
         assert _codes(result) == []
 
+    def test_given_name_with_a_digit_rejects_the_ine(self):
+        result = _validate({**INE, "given_name": "GL0RIA"}, "ine", "driver")
+
+        assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
+        assert result.rejected_fields == ["given_name"]
+
+    def test_second_surname_with_a_digit_is_warned_and_not_prefilled(self):
+        result = _validate({**INE, "second_surname": "GARC1A"}, "ine", "driver")
+
+        assert result.acceptable
+        assert "surnames" not in result.prefill
+        assert [(w.code, w.field, w.reason, w.form_fields) for w in result.warnings if w.code is not UNVERIFIED] == [
+            (ValidationWarningCode.FIELD_FAILED, "second_surname", ValidationReason.FORMAT, ("surnames",)),
+        ]
+
     def test_different_name_rejects_the_ine(self):
         result = _validate(INE, "ine", "driver", siblings=self._licence("GABRIELA FLORES RUIZ"))
 

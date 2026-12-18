@@ -64,6 +64,18 @@
       "expiry_year"
     ],
     "rules": {
+      "full_name": [
+        "person_name"
+      ],
+      "given_name": [
+        "person_name"
+      ],
+      "first_surname": [
+        "person_name"
+      ],
+      "second_surname": [
+        "person_name"
+      ],
       "curp": [
         "curp"
       ],
