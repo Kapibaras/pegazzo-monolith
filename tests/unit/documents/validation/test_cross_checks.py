@@ -5,6 +5,7 @@ from app.documents.validation.cross_checks import (
     compare_codes,
     compare_curp_birth_date,
     compare_names,
+    compare_rfc_birth_date,
     levenshtein,
     run_cross_checks,
 )
@@ -103,6 +104,23 @@ class TestCompareCurpBirthDate:
     )
     def test_compare(self, curp, birth_date, expected):
         assert compare_curp_birth_date(curp, birth_date) is expected
+
+
+class TestCompareRfcBirthDate:
+    """Birth date encoded in a person RFC; legal entity and generic RFCs encode none."""
+
+    @pytest.mark.parametrize(
+        ("rfc", "birth_date", "expected"),
+        [
+            ("HEGG560427AB1", "1956-04-27", Match.SAME),
+            ("HEGG560427AB1", "1956-04-28", Match.DIFFERENT),
+            ("ABC560427AB1", "1999-01-01", Match.NOT_COMPARABLE),
+            ("XAXX010101000", "1956-04-27", Match.NOT_COMPARABLE),
+            ("XEXX010101000", "1956-04-27", Match.NOT_COMPARABLE),
+        ],
+    )
+    def test_compare(self, rfc, birth_date, expected):
+        assert compare_rfc_birth_date(rfc, birth_date) is expected
 
 
 class TestRunCrossChecks:
@@ -260,3 +278,34 @@ class TestRunCrossChecks:
         }
 
         assert run_cross_checks(POLICY_CHECKS, _policy(), POLICY_KEY_FIELDS, siblings, None)[1] == []
+
+    def test_rfc_with_another_birth_date_than_the_ine_is_a_conflict(self):
+        checks = [{"field": "rfc", "compare": "rfc_birth_date", "siblings": {"ine": "date_of_birth"}, "entity": "birth_date"}]
+        siblings = {"ine": Level1Result({"date_of_birth": FieldResult("1957-04-27", FieldCheck.PASS)}, [])}
+        values = {"rfc": FieldResult("HEGG560427AB1", FieldCheck.PASS)}
+
+        fields, conflicts = run_cross_checks(checks, values, ["rfc"], siblings, {"birth_date": "1956-04-27"})
+
+        assert conflicts == ["rfc"]
+        assert fields["rfc"].check is FieldCheck.CONFLICT
+        assert fields["rfc"].reference_value == "1957-04-27"
+
+    def test_not_comparable_outcome_is_ignored(self):
+        checks = [{"field": "rfc", "compare": "rfc_birth_date", "entity": "birth_date"}]
+        values = {"rfc": FieldResult("XAXX010101000", FieldCheck.PASS)}
+
+        fields, conflicts = run_cross_checks(checks, values, ["rfc"], {}, {"birth_date": "1956-04-27"})
+
+        assert fields == values
+        assert conflicts == []
+
+    def test_not_comparable_outcome_does_not_count_as_an_exact_key_field(self):
+        checks = [
+            {"field": "rfc", "compare": "rfc_birth_date", "entity": "birth_date"},
+            {"field": "folio", "compare": "code", "entity": "folio"},
+        ]
+        values = {"rfc": FieldResult("ABC560427AB1", FieldCheck.PASS), "folio": FieldResult("AB12", FieldCheck.PASS)}
+
+        _, conflicts = run_cross_checks(checks, values, ["rfc", "folio"], {}, {"birth_date": "1956-04-27", "folio": "AB13"})
+
+        assert conflicts == ["folio"]
