@@ -33,16 +33,35 @@ def create_policy(
     "/cars/{car_id}/policies/{policy_id}",
     response_model=CarInsurancePolicySchema,
     status_code=status.HTTP_200_OK,
+    responses={
+        403: {
+            "description": (
+                "`field_requires_owner`: a non-owner changed a document-sourced field (insurer, policy number, start "
+                "and expiration dates); the detail lists the fields, never the values."
+            ),
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": "Only an owner can change these document-sourced fields: policyNumber",
+                        "code": "field_requires_owner",
+                    },
+                },
+            },
+        },
+    },
 )
 def update_policy(
     car_id: str = Path(..., description="Car id"),
     policy_id: int = Path(..., description="Policy id"),
     body: CarInsurancePolicyPatchSchema = Body(..., description="Fields to update"),
     service: CarInsurancePolicyService = Depends(ServiceFactory.car_insurance_policy_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+    user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
 ) -> CarInsurancePolicySchema:
-    """Update a policy of the car. Only the fields sent are validated and changed."""
-    return service.update_policy(car_id=car_id, policy_id=policy_id, data=body)
+    """Update a policy of the car. Only the fields sent are validated and changed.
+
+    Only an owner can change the insurer, policy number or dates; an administrator sending the stored value is accepted.
+    """
+    return service.update_policy(car_id=car_id, policy_id=policy_id, data=body, user_role=user.role)
 
 
 @router.delete(
@@ -54,8 +73,8 @@ def delete_policy(
     car_id: str = Path(..., description="Car id"),
     policy_id: int = Path(..., description="Policy id"),
     service: CarInsurancePolicyService = Depends(ServiceFactory.car_insurance_policy_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+    _user: AuthUser = Depends(RequiresAuth([Role.OWNER])),
 ) -> ActionSuccess:
-    """Remove a policy of the car."""
+    """Remove a policy of the car. Only an owner can remove a policy."""
     service.delete_policy(car_id=car_id, policy_id=policy_id)
     return {"message": "Insurance policy removed successfully"}
