@@ -233,3 +233,13 @@ class TestPolicyProtectedFields:
         )
         assert response.status_code == 200
         assert response.json()["policyNumber"] == "POL-999"
+
+    def test_admin_cannot_remove_a_policy(self, policy_id, admin_authorized_client):
+        response = admin_authorized_client.delete(ITEM.format(car_id="CAR-1", policy_id=policy_id))
+        assert response.status_code == 403
+        assert admin_authorized_client.policy_repo.get_by_id(policy_id) is not None
+
+    def test_owner_can_remove_a_policy(self, policy_id, authorized_client):
+        response = authorized_client.delete(ITEM.format(car_id="CAR-1", policy_id=policy_id))
+        assert response.status_code == 200
+        assert authorized_client.policy_repo.get_by_id(policy_id) is None
