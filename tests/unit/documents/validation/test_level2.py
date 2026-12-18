@@ -404,8 +404,34 @@ class TestTaxStatusCertificate:
         result = _validate(TAX_STATUS_CERTIFICATE, "tax_status_certificate", "associate", siblings=siblings)
 
         assert result.rejection_reason is RejectionReason.CROSS_CHECK_CONFLICT
-        assert result.rejected_fields == ["curp"]
+        assert result.rejected_fields == ["curp", "rfc"]
         assert result.fields["curp"].reference_value == "1957-04-27"
+        assert result.fields["rfc"].reference_value == "1957-04-27"
+
+    def test_rfc_and_curp_with_the_same_birth_date_as_the_ine_are_accepted(self):
+        siblings = {"ine": validate_level1(_extraction(INE, "ine"), "ine")}
+
+        result = _validate(TAX_STATUS_CERTIFICATE, "tax_status_certificate", "associate", siblings=siblings)
+
+        assert result.acceptable is True
+
+    def test_rfc_with_another_birth_date_than_the_curp_is_rejected(self):
+        result = _validate(
+            {**TAX_STATUS_CERTIFICATE, "rfc": "HEGG650427AB2"},
+            "tax_status_certificate",
+            "associate",
+        )
+
+        assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
+        assert result.rejected_fields == ["rfc"]
+
+    def test_legal_entity_rfc_is_not_compared_with_the_birth_date(self):
+        siblings = {"ine": validate_level1(_extraction(INE, "ine"), "ine")}
+        legal_entity = {**TAX_STATUS_CERTIFICATE, "rfc": "XAXX010101000", "curp": ""}
+
+        result = _validate(legal_entity, "tax_status_certificate", "associate", siblings=siblings)
+
+        assert result.acceptable is True
 
 
 class TestContract:

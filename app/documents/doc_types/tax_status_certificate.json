@@ -64,7 +64,15 @@
         "date"
       ]
     },
-    "consistency": [],
+    "consistency": [
+      {
+        "check": "rfc_curp",
+        "fields": [
+          "rfc",
+          "curp"
+        ]
+      }
+    ],
     "cross_checks": [
       {
         "field": "curp",
@@ -77,6 +85,14 @@
       {
         "field": "curp",
         "compare": "curp_birth_date",
+        "siblings": {
+          "ine": "date_of_birth"
+        },
+        "entity": "birth_date"
+      },
+      {
+        "field": "rfc",
+        "compare": "rfc_birth_date",
         "siblings": {
           "ine": "date_of_birth"
         },

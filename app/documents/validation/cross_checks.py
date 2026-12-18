@@ -5,7 +5,7 @@ from enum import IntEnum
 from typing import Any
 
 from app.config.constants import ValidationConfig
-from app.documents.validation.consistency import curp_birth_date
+from app.documents.validation.consistency import curp_birth_date, has_person_rfc_date, rfc_birth_date
 from app.documents.validation.engine import FieldResult, Level1Result
 from app.documents.validation.mapping import is_prefillable
 from app.documents.validation.normalizers import compact, name_tokens
@@ -15,12 +15,13 @@ CURP_LENGTH = 18
 
 
 class Match(IntEnum):
-    """Outcome of comparing a value with a reference, ordered from best to worst."""
+    """Outcome of comparing a value with a reference, ordered from best to worst; `NOT_COMPARABLE` is ignored."""
 
     SAME = 0
     CLOSE = 1
     SHORT_CLOSE = 2
     DIFFERENT = 3
+    NOT_COMPARABLE = 4
 
 
 def levenshtein(first: str, second: str) -> int:
@@ -87,10 +88,18 @@ def compare_curp_birth_date(curp: str, birth_date: str) -> Match:
     return Match.SAME if curp_birth_date(curp, birth_date) else Match.DIFFERENT
 
 
+def compare_rfc_birth_date(rfc: str, birth_date: str) -> Match:
+    """Compare the birth date encoded in a person *rfc* with an ISO *birth_date*; other RFCs are `NOT_COMPARABLE`."""
+    if not has_person_rfc_date(rfc):
+        return Match.NOT_COMPARABLE
+    return Match.SAME if rfc_birth_date(rfc, birth_date) else Match.DIFFERENT
+
+
 COMPARISONS: dict[str, Callable[[str, str], Match]] = {
     "code": compare_codes,
     "curp_birth_date": compare_curp_birth_date,
     "name": compare_names,
+    "rfc_birth_date": compare_rfc_birth_date,
 }
 
 
@@ -129,7 +138,8 @@ def run_cross_checks(
     A clear difference turns the field into `conflict` with the first differing `reference_value` and lists it
     as a conflict (the document is rejected). A difference within tolerance takes the reference value as
     `corrected`, keeping what was read as `raw_value`. A short field within one edit counts as close only if
-    another key field of the document matches a reference exactly. The entity is compared first.
+    another key field of the document matches a reference exactly. A `NOT_COMPARABLE` outcome is ignored. The
+    entity is compared first.
     """
     outcomes: list[tuple[str, Match, str]] = []
     for check in checks:
@@ -137,8 +147,9 @@ def run_cross_checks(
         if not _usable(own):
             continue
         compare = COMPARISONS[check["compare"]]
+        compared = ((compare(own.value, reference), reference) for reference in _references(check, siblings, entity))
         outcomes.extend(
-            (check["field"], compare(own.value, reference), reference) for reference in _references(check, siblings, entity)
+            (check["field"], match, reference) for match, reference in compared if match is not Match.NOT_COMPARABLE
         )
 
     exact_keys = {field for field, match, _ in outcomes if match is Match.SAME and field in key_fields}

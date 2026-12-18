@@ -1,9 +1,11 @@
 from collections.abc import Callable, Mapping
 from decimal import Decimal
 
+from app.documents.validation.check_digits import GENERIC_RFCS
 from app.enum.document import ValidationReason
 
 AMOUNT_TOLERANCE = Decimal("1.00")
+PERSON_RFC_LENGTH = 13
 
 
 def curp_birth_date(curp: str, birth_date: str) -> bool:
@@ -27,6 +29,21 @@ def elector_key_sex(elector_key: str, sex: str) -> bool:
     return elector_key[14] == sex
 
 
+def has_person_rfc_date(rfc: str) -> bool:
+    """Tell whether *rfc* encodes a birth date: a 13-character person RFC that is not a generic one."""
+    return len(rfc) == PERSON_RFC_LENGTH and rfc not in GENERIC_RFCS
+
+
+def rfc_birth_date(rfc: str, birth_date: str) -> bool:
+    """Compare the `YYMMDD` of person RFC positions 5-10 with an ISO *birth_date*."""
+    return rfc[4:10] == f"{birth_date[2:4]}{birth_date[5:7]}{birth_date[8:10]}"
+
+
+def rfc_curp(rfc: str, curp: str) -> bool:
+    """Check that a person RFC and a CURP encode the same `YYMMDD` (positions 5-10); other RFCs are not compared."""
+    return not has_person_rfc_date(rfc) or rfc[4:10] == curp[4:10]
+
+
 def amounts_sum(subtotal: str, tax: str, total: str) -> bool:
     """Check `subtotal + tax = total` within ``AMOUNT_TOLERANCE`` (rounding on printed CFDI)."""
     return abs(Decimal(subtotal) + Decimal(tax) - Decimal(total)) <= AMOUNT_TOLERANCE
@@ -44,6 +61,7 @@ CHECKS: dict[str, tuple[Callable[..., bool], ValidationReason]] = {
     "dates_in_order": (dates_in_order, ValidationReason.DATES_OUT_OF_ORDER),
     "elector_key_birth_date": (elector_key_birth_date, ValidationReason.INCONSISTENT_BIRTH_DATE),
     "elector_key_sex": (elector_key_sex, ValidationReason.INCONSISTENT_SEX),
+    "rfc_curp": (rfc_curp, ValidationReason.INCONSISTENT_BIRTH_DATE),
 }
 
 

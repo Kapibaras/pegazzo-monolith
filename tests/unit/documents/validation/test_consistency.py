@@ -8,6 +8,8 @@ from app.documents.validation.consistency import (
     distrusted_fields,
     elector_key_birth_date,
     elector_key_sex,
+    rfc_birth_date,
+    rfc_curp,
     run_consistency,
 )
 from app.enum.document import ValidationReason
@@ -42,6 +44,34 @@ class TestEncodedBirthDateAndSex:
         assert not elector_key_birth_date(ELECTOR_KEY, "1965-04-27")
         assert elector_key_sex(ELECTOR_KEY, "M")
         assert not elector_key_sex(ELECTOR_KEY, "H")
+
+
+class TestRfcBirthDate:
+    """Birth date encoded in a person RFC, against a date and against the CURP."""
+
+    def test_rfc_birth_date(self):
+        assert rfc_birth_date("HEGG560427AB1", "1956-04-27")
+        assert not rfc_birth_date("HEGG560427AB1", "1956-04-28")
+
+    @pytest.mark.parametrize(
+        ("rfc", "consistent"),
+        [
+            ("HEGG560427AB1", True),
+            ("HEGG650427AB1", False),
+            ("ABC560427AB1", True),
+            ("XAXX010101000", True),
+            ("XEXX010101000", True),
+        ],
+        ids=["same date", "different date", "legal entity", "generic national", "generic foreign"],
+    )
+    def test_rfc_curp(self, rfc, consistent):
+        assert rfc_curp(rfc, CURP) is consistent
+
+    def test_rfc_curp_fails_the_certificate_rfc(self):
+        checks = [{"check": "rfc_curp", "fields": ["rfc", "curp"]}]
+
+        assert run_consistency(checks, {"rfc": "HEGG650427AB1", "curp": CURP}) == [ValidationReason.INCONSISTENT_BIRTH_DATE]
+        assert run_consistency(checks, {"rfc": "HEGG650427AB1"}) == []
 
 
 class TestAmountsAndDates:
