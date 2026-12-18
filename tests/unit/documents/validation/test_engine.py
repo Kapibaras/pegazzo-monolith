@@ -293,6 +293,11 @@ class TestDocumentReasons:
 
         assert result.reasons == [ValidationReason.DATES_OUT_OF_ORDER]
 
+    def test_ine_issued_before_the_birth_year(self):
+        result = validate_level1(_extraction({**INE, "issue_year": "1956"}, "ine"), "ine")
+
+        assert result.reasons == [ValidationReason.DATES_OUT_OF_ORDER]
+
     def test_consistency_skips_failed_fields(self):
         result = validate_level1(_extraction({**INVOICE, "total": "SIN VALOR"}, "invoice"), "invoice")
 

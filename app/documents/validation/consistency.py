@@ -54,8 +54,14 @@ def dates_in_order(earlier: str, later: str) -> bool:
     return len(earlier) != len(later) or earlier <= later
 
 
+def birth_before_issue_year(birth_date: str, issue_year: str) -> bool:
+    """Check that the year of an ISO *birth_date* is before the four-digit *issue_year* of the document."""
+    return int(birth_date[:4]) < int(issue_year)
+
+
 CHECKS: dict[str, tuple[Callable[..., bool], ValidationReason]] = {
     "amounts_sum": (amounts_sum, ValidationReason.AMOUNTS_MISMATCH),
+    "birth_before_issue_year": (birth_before_issue_year, ValidationReason.DATES_OUT_OF_ORDER),
     "curp_birth_date": (curp_birth_date, ValidationReason.INCONSISTENT_BIRTH_DATE),
     "curp_sex": (curp_sex, ValidationReason.INCONSISTENT_SEX),
     "dates_in_order": (dates_in_order, ValidationReason.DATES_OUT_OF_ORDER),

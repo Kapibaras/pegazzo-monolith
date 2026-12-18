@@ -2,6 +2,7 @@ import pytest
 
 from app.documents.validation.consistency import (
     amounts_sum,
+    birth_before_issue_year,
     curp_birth_date,
     curp_sex,
     dates_in_order,
@@ -102,6 +103,19 @@ class TestAmountsAndDates:
     )
     def test_dates_in_order(self, earlier, later, in_order):
         assert dates_in_order(earlier, later) is in_order
+
+    @pytest.mark.parametrize(
+        ("birth_date", "issue_year", "in_order"),
+        [
+            ("1956-04-27", "2016", True),
+            ("2005-12-31", "2006", True),
+            ("2006-01-01", "2006", False),
+            ("2010-06-03", "2006", False),
+        ],
+        ids=["before", "year before", "same year", "after"],
+    )
+    def test_birth_before_issue_year(self, birth_date, issue_year, in_order):
+        assert birth_before_issue_year(birth_date, issue_year) is in_order
 
 
 class TestRunConsistency:
