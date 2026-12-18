@@ -180,6 +180,33 @@ class TestCirculationCard:
         assert _validate({**CIRCULATION_CARD, "validity": "CONDICIONADA"}, "circulation_card", "car").expiry_date is None
 
 
+class TestCirculationCardOwnerIds:
+    """RFC and CURP of the owner are separate optional fields."""
+
+    def test_curp_printed_next_to_the_rfc_is_validated_and_not_prefilled(self):
+        fields = {**CIRCULATION_CARD, "rfc": "HEGG560427AB3", "curp": "HEGG560427MVZRRL04"}
+
+        result = _validate(fields, "circulation_card", "car")
+
+        assert result.acceptable
+        assert result.fields["curp"].check is FieldCheck.PASS
+        assert result.fields["rfc"].check is FieldCheck.PASS
+        assert "HEGG560427MVZRRL04" not in result.prefill.values()
+
+    def test_curp_read_into_the_rfc_fails_the_rfc_without_rejecting_the_card(self):
+        result = _validate({**CIRCULATION_CARD, "rfc": "HEGG560427MVZRRL04"}, "circulation_card", "car")
+
+        assert result.acceptable
+        assert result.fields["rfc"].reason is ValidationReason.LENGTH
+        assert _codes(result) == []
+
+    def test_wrong_curp_fails_only_its_field(self):
+        result = _validate({**CIRCULATION_CARD, "curp": "HEGG560427"}, "circulation_card", "car")
+
+        assert result.acceptable
+        assert result.fields["curp"].reason is ValidationReason.LENGTH
+
+
 class TestRejections:
     """Documents that are not acceptable get the 422 reason and no prefill."""
 
