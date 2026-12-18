@@ -157,6 +157,14 @@
           "surnames"
         ]
       }
+    ],
+    "name_initials": [
+      {
+        "code": "curp",
+        "first_surname": "first_surname",
+        "second_surname": "second_surname",
+        "given_name": "given_name"
+      }
     ]
   },
   "form_mapping": {

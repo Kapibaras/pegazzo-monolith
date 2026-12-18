@@ -19,7 +19,7 @@ class TestValidationBlock:
         spec = SPECS[name]
 
         assert "validators" not in spec
-        assert set(spec["validation"]) == {"key_fields", "rules", "consistency", "cross_checks"}
+        assert set(spec["validation"]) - {"name_initials"} == {"key_fields", "rules", "consistency", "cross_checks"}
 
     def test_key_fields_and_rules_reference_fields_of_the_type(self, name):
         validation, fields = SPECS[name]["validation"], set(SPECS[name].get("fields", {}))
@@ -50,6 +50,16 @@ class TestValidationBlock:
             assert entry.get("siblings") or entry.get("entity")
             for doc_type in entry.get("siblings", {}):
                 assert doc_type in SPECS
+
+    def test_name_initials_read_fields_of_the_type(self, name):
+        fields = set(SPECS[name].get("fields", {}))
+        for entry in SPECS[name]["validation"].get("name_initials", []):
+            assert (
+                {"code", "first_surname", "given_name"}
+                <= set(entry)
+                <= {"code", "first_surname", "second_surname", "given_name"}
+            )
+            assert set(entry.values()) <= fields
 
     def test_form_mapping_reads_fields_of_the_type_for_allowed_entities(self, name):
         spec = SPECS[name]
