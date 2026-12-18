@@ -151,3 +151,4 @@ class ValidationWarningCode(StrEnum):
     FIELD_UNVERIFIED = "field_unverified"
     INSURER_NOT_IN_CATALOG = "insurer_not_in_catalog"
     INSURER_AMBIGUOUS = "insurer_ambiguous"
+    NAME_INITIALS_MISMATCH = "name_initials_mismatch"

@@ -322,6 +322,16 @@ class TestIneAndLicence:
             (ValidationWarningCode.FIELD_FAILED, "second_surname", ValidationReason.FORMAT, ("surnames",)),
         ]
 
+    def test_curp_that_does_not_match_the_name_initials_is_only_warned(self):
+        result = _validate({**INE, "given_name": "ANA"}, "ine", "driver")
+
+        assert result.acceptable
+        assert result.fields["curp"].check is FieldCheck.PASS
+        assert result.prefill["identification_number"] == "HEGG560427MVZRRL04"
+        assert [w.to_dict() for w in result.warnings if w.code is not UNVERIFIED] == [
+            {"code": "name_initials_mismatch", "field": "curp", "form_fields": ["identification_number"]},
+        ]
+
     def test_different_name_rejects_the_ine(self):
         result = _validate(INE, "ine", "driver", siblings=self._licence("GABRIELA FLORES RUIZ"))
 
