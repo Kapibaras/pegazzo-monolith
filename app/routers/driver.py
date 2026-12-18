@@ -139,15 +139,34 @@ def unarchive_driver(
     "/{driver_id}",
     response_model=DriverResponseSchema,
     status_code=status.HTTP_200_OK,
+    responses={
+        403: {
+            "description": (
+                "`field_requires_owner`: a non-owner changed a document-sourced field (name, surnames or CURP, "
+                "`identificationNumber`); the detail lists the fields, never the values."
+            ),
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": "Only an owner can change these document-sourced fields: name, surnames",
+                        "code": "field_requires_owner",
+                    },
+                },
+            },
+        },
+    },
 )
 def update_driver(
     driver_id: str = Path(..., description="Driver id"),
     body: DriverPatchSchema = Body(..., description="Fields to update"),
     service: DriverService = Depends(ServiceFactory.driver_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+    user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
 ) -> DriverResponseSchema:
-    """Update a driver's fields partially (excluding status)."""
-    return service.update_driver(driver_id, body)
+    """Update a driver's fields partially (excluding status).
+
+    Only an owner can change the name, surnames or CURP; an administrator sending the stored value is accepted.
+    """
+    return service.update_driver(driver_id, body, user_role=user.role)
 
 
 @router.delete(
