@@ -88,6 +88,17 @@ class TestNameInitialsMismatches:
 
         assert name_initials_mismatches(DECLARATION, fields) == []
 
+    def test_second_surname_that_failed_is_not_compared(self):
+        fields = {
+            **_fields(curp="HEXG560427MVZRRL04", first_surname="HERNANDEZ", given_name="GLORIA"),
+            "second_surname": FieldResult("GARC1A", FieldCheck.FAIL, reason=ValidationReason.FORMAT),
+        }
+
+        assert name_initials_mismatches(DECLARATION, fields) == []
+
+    def test_surname_made_only_of_particles_is_not_compared(self):
+        assert curp_initials_match("HEGG560427MVZRRL04", "DE LA", "GARCIA", "GLORIA")
+
     @pytest.mark.parametrize("name", ["curp", "first_surname", "given_name"])
     def test_unusable_value_skips_the_comparison(self, name):
         fields = {

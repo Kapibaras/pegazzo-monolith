@@ -490,7 +490,7 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 | `amount` | decimal without `$`, `MXN`, `M.N.` or thousands separators |
 | `non_empty` | any non-blank value |
 | `sex` | `H`, `M` or `X` (also `HOMBRE` / `MUJER`) |
-| `person_name` | letters (accents, `Ñ`, `Ü`), spaces and `' - . , &`; a digit or another symbol is `format`. A well-formed name stays `unverified` (the format does not prove it was read right). The punctuation of a legal entity name (`PEGAZZO, S.A. DE C.V.`) is accepted |
+| `person_name` | letters (accents, `Ñ`, `Ü`), spaces, `- . , &` and apostrophes (`'`, `’`, `‘`, `` ` ``, `´`); a digit or another symbol is `format`. A well-formed name stays `unverified` (the format does not prove it was read right). The punctuation of a legal entity name (`PEGAZZO, S.A. DE C.V.`) is accepted |
 | `regex:<pattern>` | the compact value (upper case, no spaces, hyphens or dots) matches the pattern |
 
 **Look-alike correction**: when a `curp` or `rfc` fails, or when a `vin` or `clabe` has a character its format does not allow (an `I`, `O` or `Q` in a VIN, a letter in a CLABE), every single-character swap of `1/I`, `0/O`, `5/S`, `8/B`, `2/Z` is tried, only where the format allows the other class (a digit position never gets a letter). The value is `corrected` only if exactly one candidate passes; otherwise the field keeps its failure.

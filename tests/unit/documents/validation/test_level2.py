@@ -359,6 +359,13 @@ class TestIneAndLicence:
             {"code": "name_initials_mismatch", "field": "curp", "form_fields": ["identification_number"]},
         ]
 
+    def test_birth_after_the_issue_year_does_not_reject_the_ine(self):
+        result = _validate({**INE, "issue_year": "1950"}, "ine", "driver")
+
+        assert result.acceptable
+        assert result.fields["date_of_birth"].check is FieldCheck.PASS
+        assert result.fields["issue_year"].check is FieldCheck.PASS
+
     def test_different_name_rejects_the_ine(self):
         result = _validate(INE, "ine", "driver", siblings=self._licence("GABRIELA FLORES RUIZ"))
 
@@ -476,6 +483,30 @@ class TestTaxStatusCertificate:
 
         assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
         assert result.rejected_fields == ["rfc"]
+
+    def test_twelve_character_rfc_is_not_compared_with_the_birth_date(self):
+        siblings = {"ine": validate_level1(_extraction(INE, "ine"), "ine")}
+        legal_entity = {
+            **TAX_STATUS_CERTIFICATE,
+            "rfc": "CLV0602102I4",
+            "curp": "",
+            "full_name": "AUTOS DEL NORTE, S.A. DE C.V.",
+        }
+
+        result = _validate(legal_entity, "tax_status_certificate", "associate", siblings=siblings)
+
+        assert result.acceptable is True
+        assert result.fields["rfc"].check is FieldCheck.PASS
+
+    def test_full_name_with_a_digit_rejects_the_certificate(self):
+        result = _validate(
+            {**TAX_STATUS_CERTIFICATE, "full_name": "GRUPO 4 RUEDAS SA DE CV"},
+            "tax_status_certificate",
+            "associate",
+        )
+
+        assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
+        assert result.rejected_fields == ["full_name"]
 
     def test_legal_entity_rfc_is_not_compared_with_the_birth_date(self):
         siblings = {"ine": validate_level1(_extraction(INE, "ine"), "ine")}
