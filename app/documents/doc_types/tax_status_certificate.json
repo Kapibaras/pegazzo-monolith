@@ -51,6 +51,9 @@
       "full_name"
     ],
     "rules": {
+      "full_name": [
+        "person_name"
+      ],
       "rfc": [
         "rfc"
       ],
