@@ -73,8 +73,8 @@ def delete_policy(
     car_id: str = Path(..., description="Car id"),
     policy_id: int = Path(..., description="Policy id"),
     service: CarInsurancePolicyService = Depends(ServiceFactory.car_insurance_policy_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+    _user: AuthUser = Depends(RequiresAuth([Role.OWNER])),
 ) -> ActionSuccess:
-    """Remove a policy of the car."""
+    """Remove a policy of the car. Only an owner can remove a policy."""
     service.delete_policy(car_id=car_id, policy_id=policy_id)
     return {"message": "Insurance policy removed successfully"}
