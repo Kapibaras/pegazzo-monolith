@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from app.documents.validation.normalizers import upper
 from app.documents.validation.rules import (
     amount,
     clabe,
@@ -228,6 +229,8 @@ class TestPersonNameRule:
             "MÜLLER",
             "O'BRIEN",
             "O\u2019BRIEN",
+            "O\u2018BRIEN",
+            "O`BRIEN",
             "GARCÍA-LÓPEZ",
             "MA. GUADALUPE",
             "DE LA ROSA",
@@ -237,6 +240,9 @@ class TestPersonNameRule:
     )
     def test_valid(self, value):
         _assert(person_name(value), UNVERIFIED, value)
+
+    def test_acute_accent_used_as_apostrophe_passes_after_normalization(self):
+        assert person_name(upper("O\u00b4CONNOR")).check is UNVERIFIED
 
     def test_spaces_are_collapsed(self):
         _assert(person_name("  ANA   SOFÍA "), UNVERIFIED, "ANA SOFÍA")
