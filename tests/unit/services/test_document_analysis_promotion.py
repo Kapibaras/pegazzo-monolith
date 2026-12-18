@@ -378,11 +378,12 @@ class TestManualEntry:
 
         assert [d.status for d in result.documents] == ["valid", "not_analyzed"]
 
-    def test_admin_is_forbidden(self, analysis_db, service):
+    @pytest.mark.parametrize("role", [Role.ADMIN, Role.EMPLOYEE, "auditor"])
+    def test_non_owner_is_forbidden(self, analysis_db, service, role):
         analysis = _analysis(analysis_db, status="failed", created_by="admin1")
 
         with pytest.raises(ManualEntryRequiresOwnerException) as exc:
-            _promote(service, manual=[analysis.id], caller=ADMIN)
+            _promote(service, manual=[analysis.id], caller=AuthUser(username="admin1", role=role))
 
         assert exc.value.status_code == 403
         assert exc.value.code == "manual_entry_requires_owner"

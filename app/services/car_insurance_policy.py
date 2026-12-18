@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 from app.config.constants import InsurancePolicyConfig
+from app.documents.validation.protection import protected_changes
 from app.enum.crm import CarStatus
 from app.errors.car import (
     CarArchivedException,
@@ -13,6 +14,7 @@ from app.errors.car_insurance_policy import (
     CarPolicyLimitReachedException,
     PolicyStartNotBeforeExpirationException,
 )
+from app.errors.document_analysis import FieldRequiresOwnerException
 from app.models.car_insurance_policy import CarInsurancePolicy
 from app.repositories.car import CarRepository
 from app.repositories.car_insurance_policy import CarInsurancePolicyRepository
@@ -86,10 +88,23 @@ class CarInsurancePolicyService:
         policy = CarInsurancePolicy(car_id=car_id, **data.model_dump())
         return to_policy_schema(self.repository.create(policy))
 
-    def update_policy(self, car_id: str, policy_id: int, data: CarInsurancePolicyPatchSchema) -> CarInsurancePolicySchema:
-        """Update the fields sent; the dates are checked against the resulting values."""
+    def update_policy(
+        self,
+        car_id: str,
+        policy_id: int,
+        data: CarInsurancePolicyPatchSchema,
+        user_role: str,
+    ) -> CarInsurancePolicySchema:
+        """Update the fields sent; the dates are checked against the resulting values.
+
+        Only an owner can change a document-sourced field (`field_requires_owner`).
+        """
         policy = self._get_owned(car_id, policy_id)
         changes = data.model_dump(exclude_unset=True)
+
+        locked, changes = protected_changes(user_role, "car", changes, policy)
+        if locked:
+            raise FieldRequiresOwnerException(locked)
 
         if "insurance_provider_id" in changes:
             self._ensure_insurer(changes["insurance_provider_id"])

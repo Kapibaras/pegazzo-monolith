@@ -1,4 +1,5 @@
 from fastapi import status
+from pydantic.alias_generators import to_camel
 
 from app.errors import PegazzoException
 
@@ -121,6 +122,17 @@ class ManualEntryRequiresOwnerException(PegazzoException):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only an owner can save a document with manually typed data",
             code="manual_entry_requires_owner",
+        )
+
+
+class FieldRequiresOwnerException(PegazzoException):
+    """Raised when a non-owner sends a document-sourced field with a value only an owner may set."""
+
+    def __init__(self, fields: list[str]):
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Only an owner can change these document-sourced fields: {', '.join(to_camel(f) for f in fields)}",
+            code="field_requires_owner",
         )
 
 

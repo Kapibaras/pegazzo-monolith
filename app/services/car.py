@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+from app.documents.validation.protection import protected_changes
 from app.enum.crm import CarStatus, ImageEntityType
 from app.errors.car import (
     AssociateNotFoundException,
@@ -15,6 +16,7 @@ from app.errors.car import (
     CarStatusNotAssignableException,
     CarVinAlreadyExistsException,
 )
+from app.errors.document_analysis import FieldRequiresOwnerException
 from app.models.car import Car
 from app.repositories.car import CarRepository
 from app.schemas.car import (
@@ -217,9 +219,21 @@ class CarService:
 
         return self.repository.create_car(car, associate)
 
-    def update_car(self, car_id: str, data: CarUpdateSchema) -> Car:
-        """Update a car partially (status excluded), re-validating uniqueness, dates and foreign keys."""
+    def update_car(self, car_id: str, data: CarUpdateSchema, user_role: str) -> Car:
+        """Update a car partially (status excluded), re-validating uniqueness, dates and foreign keys.
+
+        Only an owner can change a document-sourced field (`field_requires_owner`).
+        """
         car = self._get_active_car(car_id)
+
+        # exclude_unset keeps explicit nulls, which clear the nullable fields (the schema rejects the rest).
+        changes = data.model_dump(exclude_unset=True, exclude={"associate_id"})
+        if changes.get("is_financed_liquidated", car.is_financed_liquidated):
+            changes["financing_contract_number"] = None
+
+        locked, changes = protected_changes(user_role, "car", changes, car)
+        if locked:
+            raise FieldRequiresOwnerException(locked)
 
         if data.vin is not None and self.repository.get_by_vin(data.vin, exclude_id=car.id):
             raise CarVinAlreadyExistsException(data.vin)
@@ -233,18 +247,12 @@ class CarService:
             if not associate:
                 raise AssociateNotFoundException(data.associate_id)
 
-        # exclude_unset keeps explicit nulls, which clear the nullable fields (the schema rejects the rest).
-        changes = data.model_dump(exclude_unset=True, exclude={"associate_id"})
-
         # Validate the financing fields against the resulting state, not only the ones sent.
         resulting = {f: changes.get(f, getattr(car, f)) for f in _FINANCING_FIELDS}
         if resulting["is_financed_liquidated"] is False:
             missing = [f for f in _FINANCING_FIELDS[1:] if resulting[f] is None]
             if missing:
                 raise CarFinancingDataRequiredException(missing)
-
-        if resulting["is_financed_liquidated"]:
-            changes["financing_contract_number"] = None
 
         for field, value in changes.items():
             setattr(car, field, value)
