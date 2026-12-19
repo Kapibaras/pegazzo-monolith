@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from app.documents.validation.normalizers import upper
 from app.documents.validation.rules import (
     amount,
     clabe,
@@ -9,6 +10,7 @@ from app.documents.validation.rules import (
     date_value,
     get_validator,
     non_empty,
+    person_name,
     plate,
     postal_code,
     rfc,
@@ -213,6 +215,41 @@ class TestSimpleRules:
 
     def test_sex_unknown(self):
         _assert(sex("F"), FAIL, "F", ValidationReason.FORMAT)
+
+
+class TestPersonNameRule:
+    """Letters and the punctuation of names; a well-formed name stays unverified."""
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "GLORIA",
+            "MARÍA JOSÉ",
+            "PEÑA NIETO",
+            "MÜLLER",
+            "O'BRIEN",
+            "O\u2019BRIEN",
+            "O\u2018BRIEN",
+            "O`BRIEN",
+            "GARCÍA-LÓPEZ",
+            "MA. GUADALUPE",
+            "DE LA ROSA",
+            "PEGAZZO, S.A. DE C.V.",
+            "LÓPEZ & ASOCIADOS",
+        ],
+    )
+    def test_valid(self, value):
+        _assert(person_name(value), UNVERIFIED, value)
+
+    def test_acute_accent_used_as_apostrophe_passes_after_normalization(self):
+        assert person_name(upper("O\u00b4CONNOR")).check is UNVERIFIED
+
+    def test_spaces_are_collapsed(self):
+        _assert(person_name("  ANA   SOFÍA "), UNVERIFIED, "ANA SOFÍA")
+
+    @pytest.mark.parametrize("value", ["GL0RIA", "JUAN 2", "MAR1A", "ANA@SOFIA", "JOSE_LUIS", "ANA/SOFIA"])
+    def test_digit_or_symbol_fails(self, value):
+        _assert(person_name(value), FAIL, value, ValidationReason.FORMAT)
 
 
 class TestGetValidator:

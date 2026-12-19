@@ -2,7 +2,7 @@ import pytest
 
 from app.documents.extraction.base import ExtractionResult
 from app.documents.registry import get_doc_type_spec
-from app.documents.validation import NON_BLOCKING_REASONS, validate_level1
+from app.documents.validation import NON_BLOCKING_REASONS, FieldResult, validate_level1
 from app.enum.document import ExpirySource, FieldCheck, ValidationReason
 
 CIRCULATION_CARD = {
@@ -289,6 +289,21 @@ class TestDocumentReasons:
 
     def test_expiry_before_issue(self):
         result = validate_level1(_extraction({**INE, "expiry_year": "2013"}, "ine"), "ine")
+
+        assert result.reasons == [ValidationReason.DATES_OUT_OF_ORDER]
+
+    def test_name_with_a_digit_fails_with_format(self):
+        result = validate_level1(_extraction({**INE, "given_name": "GL0RIA"}, "ine"), "ine")
+
+        assert result.fields["given_name"] == FieldResult("GL0RIA", FieldCheck.FAIL, reason=ValidationReason.FORMAT)
+
+    def test_well_formed_name_stays_unverified(self):
+        result = validate_level1(_extraction({**INE, "given_name": "Gloria"}, "ine"), "ine")
+
+        assert result.fields["given_name"] == FieldResult("GLORIA", FieldCheck.UNVERIFIED, raw_value="Gloria")
+
+    def test_ine_issued_before_the_birth_year(self):
+        result = validate_level1(_extraction({**INE, "issue_year": "1956"}, "ine"), "ine")
 
         assert result.reasons == [ValidationReason.DATES_OUT_OF_ORDER]
 
