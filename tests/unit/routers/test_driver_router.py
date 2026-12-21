@@ -1,3 +1,4 @@
+import logging
 import re
 from datetime import UTC, date, datetime
 from unittest.mock import patch
@@ -634,26 +635,35 @@ class TestDeleteDriver:
         assert response.status_code == 200
         mock_image.assert_called_once_with(photo)
 
-    def test_delete_driver_skips_photo_outside_own_folder(self, authorized_client):
+    def test_delete_driver_skips_photo_outside_own_folder(self, authorized_client, caplog):
         from app.storage import r2
 
-        authorized_client.driver_repo.get_by_id("DRV-003").photo = r2.get_image_public_url("driver_photo/OTHER/a.jpg")
+        photo = r2.get_image_public_url("driver_photo/OTHER/a.jpg")
+        authorized_client.driver_repo.get_by_id("DRV-003").photo = photo
 
         url = self.ENDPOINT.format(driver_id="DRV-003")
-        with patch("app.storage.r2.soft_delete_image") as mock_image:
+        with patch("app.storage.r2.soft_delete_image") as mock_image, caplog.at_level(logging.DEBUG):
             response = authorized_client.delete(url)
         assert response.status_code == 200
         mock_image.assert_not_called()
+        assert "DRV-003" in caplog.text
+        assert photo not in caplog.text
 
-    def test_delete_driver_photo_cleanup_failure_does_not_fail_request(self, authorized_client):
+    def test_delete_driver_photo_cleanup_failure_does_not_fail_request(self, authorized_client, caplog):
         from app.storage import r2
 
-        authorized_client.driver_repo.get_by_id("DRV-003").photo = r2.get_image_public_url("driver_photo/DRV-003/a.jpg")
+        photo = r2.get_image_public_url("driver_photo/DRV-003/a.jpg")
+        authorized_client.driver_repo.get_by_id("DRV-003").photo = photo
 
         url = self.ENDPOINT.format(driver_id="DRV-003")
-        with patch("app.storage.r2.soft_delete_image", side_effect=RuntimeError("R2 down")):
+        with (
+            patch("app.storage.r2.soft_delete_image", side_effect=RuntimeError("R2 down")),
+            caplog.at_level(logging.DEBUG),
+        ):
             response = authorized_client.delete(url)
         assert response.status_code == 200
+        assert "Storage cleanup failed for the photo of driver 'DRV-003'" in caplog.text
+        assert photo not in caplog.text
 
     def test_delete_driver_guarantor_orphan(self, authorized_client):
         from app.models.document import Document

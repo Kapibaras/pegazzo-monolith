@@ -372,13 +372,9 @@ class DriverService:
             return
         own_prefix = r2.get_image_public_url(f"{ImageEntityType.DRIVER_PHOTO}/{driver_id}/")
         if not photo.startswith(own_prefix):
-            logger.warning(
-                "Skipping photo '%s' of driver '%s': it is not stored under the driver's own folder",
-                photo,
-                driver_id,
-            )
+            logger.warning("Skipping the photo of driver '%s': it is not stored under the driver's own folder", driver_id)
             return
         try:
             r2.soft_delete_image(photo)
         except Exception as ex:  # noqa: BLE001, RUF100 - best-effort cleanup must never fail the request
-            logger.error("Storage cleanup failed for '%s': %s", photo, ex, exc_info=True)
+            logger.error("Storage cleanup failed for the photo of driver '%s': %s", driver_id, ex, exc_info=True)
