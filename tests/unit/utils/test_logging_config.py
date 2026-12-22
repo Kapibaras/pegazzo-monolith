@@ -3,15 +3,20 @@ import logging
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
+from uvicorn.logging import AccessFormatter
 
 from app.database.core import engine
-from app.utils.logging_config import logger, redact_database_detail
+from app.utils.logging_config import logger, redact_database_detail, redacting_record_factory
 
 CURP = "AAAA010101HDFXXX01"
 UNIQUE_VIOLATION = (
     'duplicate key value violates unique constraint "driver_identification_number_key"\n'
     f"DETAIL:  Key (identification_number)=({CURP}) already exists."
 )
+
+
+def _record(msg, args, name="test"):
+    return redacting_record_factory(name, logging.ERROR, __file__, 1, msg, args, None)
 
 
 class TestRedactDatabaseDetail:
@@ -64,6 +69,42 @@ class TestLogRecords:
 
         assert caplog.records[-1].args == ("a1", 2)
         assert "Analysis a1 created: files=2" in caplog.text
+
+    def test_detail_argument_is_redacted_keeping_the_arguments(self):
+        record = _record("Error creating driver %s due to: %s", ("DRV-001", UNIQUE_VIOLATION))
+
+        assert len(record.args) == 2
+        assert record.args[0] == "DRV-001"
+        assert CURP not in record.getMessage()
+
+    def test_mapping_arguments_are_redacted(self):
+        record = _record("Error: %(reason)s", ({"reason": UNIQUE_VIOLATION},))
+
+        assert CURP not in record.getMessage()
+        assert "DETAIL: [redacted]" in record.getMessage()
+
+    def test_access_log_line_keeps_its_format(self):
+        record = _record(
+            '%s - "%s %s HTTP/%s" %d',
+            ("1.2.3.4", "GET", "/cars?q=DETAIL:x", "1.1", 200),
+            name="uvicorn.access",
+        )
+
+        line = AccessFormatter().format(record)
+
+        assert "DETAIL:x" not in line
+        assert "[redacted]" in line
+
+    def test_malformed_call_does_not_raise(self):
+        record = _record("Failed %s for %s", ("x",))
+
+        assert record.getMessage() == "Unformattable log message: Failed %s for %s"
+
+    def test_malformed_call_with_detail_is_redacted(self):
+        record = _record(f"Failed %s for %d {UNIQUE_VIOLATION}", ("x", "y"))
+
+        assert record.getMessage().startswith("Unformattable log message: ")
+        assert CURP not in record.getMessage()
 
 
 class TestEngineParameters:
