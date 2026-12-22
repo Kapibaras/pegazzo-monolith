@@ -994,9 +994,9 @@ class TestUpdateDriver:
         assert response.status_code == 403
 
     def test_update_driver_admin_allowed(self, admin_authorized_client):
-        response = admin_authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json={"name": "Admin"})
+        response = admin_authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json={"telephones": ["+525559876543"]})
         assert response.status_code == 200
-        assert response.json()["name"] == "Admin"
+        assert response.json()["telephones"] == ["+525559876543"]
 
 
 @pytest.mark.usefixtures("authorized_client", "client", "admin_authorized_client", "employee_authorized_client")
