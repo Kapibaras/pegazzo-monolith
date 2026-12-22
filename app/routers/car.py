@@ -19,6 +19,17 @@ from app.services.car_folio import CarFolioService
 
 router = APIRouter(prefix="/management/cars", tags=["Cars"])
 
+_IMAGE_ERRORS = {
+    400: {
+        "description": (
+            "Besides the field validations, a new image URL (`agencyImage`, `photos`) is rejected with a stable `code`: "
+            "`invalid_upload_reference` (not issued for this car and slot), `uploaded_file_missing`, `empty_file`, "
+            "`file_too_large` or `uploaded_file_mismatch`; an invalid stored image is deleted."
+        ),
+    },
+    503: {"description": "`storage_unavailable`: the file storage could not be reached to check the file; retry later."},
+}
+
 
 @router.get(
     "",
@@ -106,6 +117,7 @@ def create_car(
     response_model=CarResponseSchema,
     status_code=status.HTTP_200_OK,
     responses={
+        **_IMAGE_ERRORS,
         403: {
             "description": (
                 "`field_requires_owner`: a non-owner changed a document-sourced field (plate, VIN, engine, make, model, "

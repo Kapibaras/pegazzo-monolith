@@ -183,7 +183,6 @@ Document analysis calls Gemini **synchronously inside the API request** (no Cele
 | `GOOGLE_API_KEY` | Google AI Studio API key for Gemini | — (required outside `LOCAL`) | **Yes** | Local `.env` · Dokploy dev/staging/prod → **API service** |
 | `GEMINI_MODEL` | Gemini model used for extraction | `gemini-3.6-flash` | No | Local `.env` · Dokploy → API service |
 | `GEMINI_TIMEOUT_SECONDS` | Timeout for a single provider call (at least 10: the provider rejects shorter deadlines) | `30` | No | Local `.env` · Dokploy → API service |
-| `AI_MAX_DOCUMENT_BYTES` | Max size of each file sent to analysis; same as the frontend upload limit (provisional, final value in PGZ-187) | `15728640` (15 MB) | No | Local `.env` · Dokploy → API service |
 | `AI_RETRY_BUDGET_SECONDS` | Total time for every attempt of one analysis, waits included (must be `>= GEMINI_TIMEOUT_SECONDS`) | `55` | No | Local `.env` · Dokploy → API service |
 | `AI_MAX_CONCURRENT_CALLS` | Provider calls running at the same time per process; waiting for a slot counts toward the budget | `4` | No | Local `.env` · Dokploy → API service |
 | `AI_MAX_ANALYSIS_RUNS` | Runs of one analysis before `409 analysis_attempts_exceeded` | `3` | No | Local `.env` · Dokploy → API service |
@@ -194,6 +193,42 @@ Document analysis calls Gemini **synchronously inside the API request** (no Cele
 `AI_RETRY_BUDGET_SECONDS` must stay below the stale claim time (`AnalysisConfig.CLAIM_STALE_SECONDS`, 120 s), so a slow run is never taken over by another request; the API refuses to boot otherwise. The claim time is restarted right before the provider call, so slow storage reads (retries, two files) do not count.
 
 Timeout chain that must hold: `GEMINI_TIMEOUT_SECONDS` <= `AI_RETRY_BUDGET_SECONDS` < proxy timeout (Traefik/Dokploy and the dashboard server route, manual check in PGZ-167). With the defaults the worst case of one request is about 57 s; staging and production set these variables explicitly, so new defaults apply only after the Dokploy values change.
+
+---
+
+## 📏 Upload size limits
+
+Files are uploaded by the browser directly to R2 with a presigned PUT; the API never receives the bytes. The limits are enforced on the server in two places: before signing (declared size) and when the upload is confirmed (stored object, read with `HEAD`).
+
+| Variable | Purpose | Default | Where it is configured |
+|---|---|---|---|
+| `UPLOAD_MAX_DOCUMENT_BYTES` | Max size of a document (`pdf`, `jpeg`, `png`, `webp`): document uploads, analysis uploads and the extraction service | `15728640` (15 MB) | Local `.env` · Dokploy → API service |
+| `UPLOAD_MAX_IMAGE_BYTES` | Max size of an image (`jpeg`, `png`, `webp`) | `10485760` (10 MB) | Local `.env` · Dokploy → API service |
+
+Both must be whole numbers of bytes `> 0`. A value that is not an integer (for example `15MB`) stops the API and the worker on import with an error naming the variable; a value `<= 0` stops the API at startup. **Transition:** while `UPLOAD_MAX_DOCUMENT_BYTES` is not set, the API reads the former `AI_MAX_DOCUMENT_BYTES` and logs a warning at startup, so deploying does not change the effective limit. Rename the variable in Dokploy and remove the old one.
+
+### Before signing
+
+`POST /pegazzo/management/documents/upload-url`, `POST /pegazzo/management/images/upload-url` and `POST /pegazzo/management/documents/analysis/upload-url` require the exact `size` in bytes of each file (`422` when missing) and answer:
+
+- `400 empty_file` for zero bytes;
+- `400 file_too_large` over the limit, with the limit in `max_bytes`: `{ "detail": "...", "code": "file_too_large", "max_bytes": 15728640 }`.
+
+The presigned PUT signs `Content-Type` and `Content-Length`, so the client must send exactly the declared size and type.
+
+**Cloudflare R2 does not support presigned POST** (HTML form uploads with an S3 POST policy), so the `content-length-range` condition is not available: "`POST` (multipart form uploads via HTML forms) is not currently supported" ([R2 presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)). The signed `Content-Length` of the PUT is the enforcement, and the check on confirmation is the second line.
+
+### On confirmation
+
+`POST /pegazzo/management/documents`, the image endpoints (`/images/cars/{id}/agency-image`, `/images/cars/{id}/photos`, `/images/drivers/{id}/photo`) and the image fields of `PATCH /management/cars/{id}` (`agencyImage`, `photos`) and `PATCH /management/drivers/{id}` (`photo`) check every file the entity does not reference yet (`app/services/uploads.py`):
+
+1. The key or URL must be the one issued by the upload URL for **that entity**: `{entity_type}/{entity_id}/{uuid}.{ext}`, and images must be under our public bucket URL (`R2_PUBLIC_URL`). Anything else (another entity, a `tmp/analysis/` key, an external URL) → `400 invalid_upload_reference`.
+2. A document key already used by another document → `409 document_key_in_use`. The unique constraint `uq_document_url` gives the same answer when two confirmations of one key race.
+3. The object must exist (`400 uploaded_file_missing`), be non-empty (`empty_file`), within the limit (`file_too_large`) and have an allowed content type matching the extension of its key (`uploaded_file_mismatch`). On any of these the object is **deleted** before answering `400`. If the storage cannot be reached for this check → `503 storage_unavailable` (nothing is deleted or stored).
+
+URLs the entity already has **in the same slot** are not checked again (for example images copied from another car); an image moved to another slot (agency image ↔ photos) is checked like a new one. On `PATCH` car and driver the check runs after the other validations, so a request rejected for another reason never touches the bucket. Existing objects are not checked retroactively.
+
+The promotion of an analysis (`promote_analyses`) compares the stored size and content type with the values declared at upload for every promoted file (analyzed, evidence-only and manual entry) → `400 uploaded_file_mismatch`; the temporary file is left to the 24 h cleanup, as for the other promotion errors.
 
 ---
 
@@ -209,7 +244,7 @@ failed ──analysis again (up to AI_MAX_ANALYSIS_RUNS runs)──> analyzing
 uploaded ──section saved (evidence-only types, e.g. plates)──────────────────────────────> consumed
 ```
 
-1. `POST /pegazzo/management/documents/analysis/upload-url` (`OWNER`, `ADMIN`) validates the declared type, the number of files, the content types and the sizes (max 15 MB, `DocumentConfig.MAX_FILE_BYTES`), creates the row with `status = uploaded` and returns one presigned PUT per file (`Content-Type` and `Content-Length` are signed, URLs expire after 1 hour).
+1. `POST /pegazzo/management/documents/analysis/upload-url` (`OWNER`, `ADMIN`) validates the declared type, the number of files, the content types and the sizes (`UPLOAD_MAX_DOCUMENT_BYTES`, see [Upload size limits](#-upload-size-limits)), creates the row with `status = uploaded` and returns one presigned PUT per file (`Content-Type` and `Content-Length` are signed, URLs expire after 1 hour).
 2. The browser PUTs the files directly to R2; the analysis endpoint (PGZ-124) fills the result columns and stores the `etag` of each file it read (`download_document`) in its `files` entry. The promotion only copies that exact version (`CopySourceIfMatch`); a file uploaded again after the analysis is rejected with `analysis_file_changed`.
 3. A section endpoint calls `promote_analyses`: the files are copied to their final keys, one `Document` is created per file (linked by `document.analysis_id`) and the analysis becomes `consumed`.
 4. Not consumed analyses older than **24 h** are deleted with their temporary files by the hourly beat task `cleanup-expired-analyses`. The R2 lifecycle rule (`private/tmp/` expires after 1 day) is the safety net.
@@ -227,7 +262,7 @@ An `analysis_id` is only usable by the user who created it; another user gets `4
 
 ### Error codes
 
-Errors keep the `{ "detail": "..." }` shape and add a stable `code` the frontend can rely on: `document_type_not_allowed`, `too_many_files`, `unsupported_content_type`, `empty_file`, `file_too_large`, `analysis_not_found`, `analysis_consumed`, `analysis_not_analyzed`, `analysis_file_missing`, `analysis_file_changed`, `analysis_duplicated`, `manual_entry_requires_owner`, `manual_entry_not_allowed`. The analysis endpoint adds the codes listed in its section below.
+Errors keep the `{ "detail": "..." }` shape and add a stable `code` the frontend can rely on: `document_type_not_allowed`, `too_many_files`, `unsupported_content_type`, `empty_file`, `file_too_large`, `analysis_not_found`, `analysis_consumed`, `analysis_not_analyzed`, `analysis_file_missing`, `analysis_file_changed`, `analysis_duplicated`, `manual_entry_requires_owner`, `manual_entry_not_allowed`, `uploaded_file_mismatch`. The analysis endpoint adds the codes listed in its section below.
 
 ### Calling the promotion from a section endpoint
 
@@ -370,25 +405,30 @@ result.input_tokens, result.output_tokens, result.estimated_cost, result.duratio
 - Facts captured from the API (2026-12-06): an invalid key is `400 INVALID_ARGUMENT` with `ErrorInfo.reason = API_KEY_INVALID` (not `401`); a deadline under 10 s is rejected (`400`); a daily free-tier quota `429` carries a short `retryDelay` (8 s), so quotas are told apart by the quota id (`...PerDay...` vs `...PerMinute...`), never by the delay; corrupt files and unsupported MIME types are `400 INVALID_ARGUMENT` without details.
 - Call log: one line per provider call, `document_extraction_call {json}` with analysis id, declared and detected type, files, pages sent, model, attempt, duration, tokens, estimated cost, outcome and, on errors, `error_class`, `provider_status` and `provider_reason`. It never contains extracted values, file contents, URLs or the key.
 - Cost: `ExtractionConfig.GEMINI_PRICES` (USD per 1M tokens, output includes thinking tokens). Confirm them against Google's price list.
-- Size limits: each file up to `AI_MAX_DOCUMENT_BYTES` (empty files are rejected), and the sum after the page split up to `ExtractionConfig.INLINE_REQUEST_MAX_BYTES` (50 MB) → `InputTooLargeError`.
+- Size limits: each file up to `UPLOAD_MAX_DOCUMENT_BYTES` (empty files are rejected), each PDF up to the page limit of its type, and the sum after the page split up to `ExtractionConfig.INLINE_REQUEST_MAX_BYTES` (50 MB) → `InputTooLargeError`.
 
 ### Page strategy
 
 Set per type with `default_pages` in its JSON definition: `"all"` or `{"first": n, "last": m}`. Images always count as one page. PDFs are split with `pypdf`; a PDF that keeps every page is sent unchanged. There is no page-count limit on uploads, only the size limit.
 
-| Type | Pages sent |
-|---|---|
-| `amortization_table` | first page |
-| `credit_contract` | first 2 + last |
-| `insurance_policy` | first 2 |
-| `ine`, `circulation_card` | all |
-| any other type | first 3 (`ExtractionConfig.DEFAULT_PAGES`) |
+Before splitting, a PDF with more pages than `max_pages` of its type (default `10`, `DEFAULT_MAX_PAGES`) is rejected with `InputTooLargeError`. The count is read from the PDF's page tree first (cheap), so a hostile file with thousands of nearly empty pages, which stays far below the size limit, is rejected without walking its pages; the real count is checked again after reading.
+
+| Type | Pages sent | Max pages |
+|---|---|---|
+| `amortization_table` | first page | 60 |
+| `credit_contract` | first 2 + last | 60 |
+| `insurance_policy` | first 2 | 30 |
+| `invoice` | first 3 | 10 |
+| `ine`, `circulation_card` | all | 5 |
+| `driver_license`, `invoice_letter`, `tax_status_certificate`, `proof_of_address` | first 3 (`ExtractionConfig.DEFAULT_PAGES`) | 5 |
+
+Measured with `pypdf` 7.2.0 (which already caps decompression at 75 MB and the size of arrays it parses): a 1 MB compression bomb that inflates to 1 GB is split in 0.06 s because the split does not decompress page content; a 2.4 MB PDF with 20,000 blank pages took 1.9 s to read and split before the limit, and its page count is read in about 0.15 s.
 
 ### Adding a new document type
 
 1. Add the value to `DocumentType` (`app/enum/document.py`). The column is a `String(40)`, so no migration is needed.
 2. Create `app/documents/doc_types/<type>.json`; the registry loads it at import time and fails if the name is not a `DocumentType`:
-   - `name`, `label_es`, `allowed_entity_types`, `has_expiry`, `ai_analyzable` (and `max_files` if it has several parts).
+   - `name`, `label_es`, `allowed_entity_types`, `has_expiry`, `ai_analyzable` (and `max_files` if it has several parts, `max_pages` for analyzable types).
    - For extraction: `document_label` (English description for the prompt), `expected_doc_type` (words of the printed title), `expiry_field` (field holding the expiry, or `null`), `default_pages` (optional), `fields` (name → generic description), `expected_fields` / `optional_fields`, `validation` (see [Document validation, level 1](#-document-validation-level-1)), `form_mapping` (see [level 2](#-document-validation-level-2)), `acceptance` and `extra_instructions` (type-specific hints, kept generic).
 3. If it can be uploaded in a registration flow, add it to `_REGISTRATION_CANDIDATES` in `app/documents/registry.py`.
 4. Add it to the tests of `tests/unit/documents/` (registry, prompt, page strategy).

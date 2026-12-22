@@ -22,6 +22,17 @@ from app.services.driver import DriverService
 
 router = APIRouter(prefix="/management/drivers", tags=["Drivers"])
 
+_IMAGE_ERRORS = {
+    400: {
+        "description": (
+            "Besides the field validations, a new image URL (`photo`) is rejected with a stable `code`: "
+            "`invalid_upload_reference` (not issued for this driver), `uploaded_file_missing`, `empty_file`, "
+            "`file_too_large` or `uploaded_file_mismatch`; an invalid stored image is deleted."
+        ),
+    },
+    503: {"description": "`storage_unavailable`: the file storage could not be reached to check the file; retry later."},
+}
+
 
 @router.get(
     "",
@@ -140,6 +151,7 @@ def unarchive_driver(
     response_model=DriverResponseSchema,
     status_code=status.HTTP_200_OK,
     responses={
+        **_IMAGE_ERRORS,
         403: {
             "description": (
                 "`field_requires_owner`: a non-owner changed a document-sourced field (name, surnames or CURP, "

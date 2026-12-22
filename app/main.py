@@ -12,7 +12,7 @@ from mangum import Mangum
 import app.auth.core
 import app.database.events
 from app.config import CORS_ORIGINS, DEBUG, DOCS_PASSWORD, DOCS_USER, ENVIRONMENT, AppConfig
-from app.config.validation import validate_ai_settings
+from app.config.validation import validate_ai_settings, validate_upload_settings
 from app.database.core import test_connection
 from app.errors import PegazzoException
 from app.routers import (
@@ -38,8 +38,9 @@ _serve_openapi = ENVIRONMENT == "LOCAL"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Validate the AI settings and the database connection on startup."""
+    """Validate the AI and upload settings and the database connection on startup."""
     validate_ai_settings()
+    validate_upload_settings()
     test_connection()
     yield
 
@@ -133,8 +134,8 @@ else:
 
 @app.exception_handler(PegazzoException)
 async def pegazzo_exception_handler(_request, exc: PegazzoException):
-    """Return { "detail": "..." }, plus a stable "code" when the exception defines one."""
-    content = {"detail": exc.detail}
+    """Return { "detail": "..." }, plus a stable "code" and the extra values when the exception defines them."""
+    content = {**exc.extra, "detail": exc.detail}
     if exc.code:
         content["code"] = exc.code
     return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)

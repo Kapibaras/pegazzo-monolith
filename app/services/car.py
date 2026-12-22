@@ -33,6 +33,7 @@ from app.schemas.car import (
 )
 from app.schemas.user import ActionSuccess
 from app.services.car_insurance_policy import to_policy_schema
+from app.services.uploads import verify_new_images
 from app.storage import r2
 from app.utils.dates import compute_expiry_status
 from app.utils.logging_config import logger
@@ -253,6 +254,9 @@ class CarService:
             missing = [f for f in _FINANCING_FIELDS[1:] if resulting[f] is None]
             if missing:
                 raise CarFinancingDataRequiredException(missing)
+
+        verify_new_images([changes.get("agency_image")], [car.agency_image], ImageEntityType.CAR_AGENCY_IMAGE, car.id)
+        verify_new_images(changes.get("photos") or [], car.photos or [], ImageEntityType.CAR_PHOTO, car.id)
 
         for field, value in changes.items():
             setattr(car, field, value)

@@ -1,5 +1,6 @@
 import uuid
 
+from app.config import UPLOADS
 from app.enum.crm import ImageEntityType
 from app.errors.image import (
     ImageEntityNotFoundException,
@@ -18,6 +19,7 @@ from app.schemas.image import (
     ImageUploadUrlRequestSchema,
     ImageUploadUrlResponseSchema,
 )
+from app.services.uploads import check_declared_size, verify_new_images
 from app.storage import r2
 
 
@@ -42,12 +44,13 @@ class ImageService:
         """Validate the request and return a presigned PUT URL plus the deterministic public URL."""
         if data.content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
             raise InvalidImageTypeException(data.content_type)
+        check_declared_size(data.size, UPLOADS.MAX_IMAGE_BYTES)
 
         self._assert_entity_exists(data.entity_type, data.entity_id)
 
         ext = _extension_for(data.content_type)
         key = f"{data.entity_type}/{data.entity_id}/{uuid.uuid4()}.{ext}"
-        upload_url = r2.generate_image_upload_url(key, data.content_type)
+        upload_url = r2.generate_image_upload_url(key, data.content_type, content_length=data.size)
         public_url = r2.get_image_public_url(key)
 
         return ImageUploadUrlResponseSchema(upload_url=upload_url, key=key, public_url=public_url, expires_in=3600)
@@ -57,6 +60,7 @@ class ImageService:
         car = self.repository.get_car_by_id(car_id)
         if not car:
             raise ImageEntityNotFoundException("car", car_id)
+        verify_new_images([data.url], [car.agency_image], ImageEntityType.CAR_AGENCY_IMAGE, car.id)
         return self.repository.set_car_agency_image(car, data.url)
 
     def add_car_photo(self, car_id: str, data: CarAddPhotoSchema):
@@ -66,6 +70,7 @@ class ImageService:
             raise ImageEntityNotFoundException("car", car_id)
         if len(car.photos or []) >= MAX_CAR_PHOTOS:
             raise MaxPhotosExceededException
+        verify_new_images([data.url], car.photos or [], ImageEntityType.CAR_PHOTO, car.id)
         return self.repository.add_car_photo(car, data.url)
 
     def remove_car_photo(self, car_id: str, data: CarRemovePhotoSchema):
@@ -82,6 +87,7 @@ class ImageService:
         driver = self.repository.get_driver_by_id(driver_id)
         if not driver:
             raise ImageEntityNotFoundException("driver", driver_id)
+        verify_new_images([data.url], [driver.photo], ImageEntityType.DRIVER_PHOTO, driver.id)
         return self.repository.set_driver_photo(driver, data.url)
 
     def _assert_entity_exists(self, entity_type: ImageEntityType, entity_id: str) -> None:

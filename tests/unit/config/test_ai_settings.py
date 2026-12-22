@@ -12,7 +12,6 @@ AI_ENV_VARS = (
     "GOOGLE_API_KEY",
     "GEMINI_MODEL",
     "GEMINI_TIMEOUT_SECONDS",
-    "AI_MAX_DOCUMENT_BYTES",
     "AI_RETRY_BUDGET_SECONDS",
     "AI_MAX_CONCURRENT_CALLS",
     "AI_MAX_ANALYSIS_RUNS",
@@ -42,7 +41,6 @@ def ai_settings(monkeypatch):
     monkeypatch.setattr(AI, "GOOGLE_API_KEY", FAKE_KEY)
     monkeypatch.setattr(AI, "GEMINI_TIMEOUT_SECONDS", 30.0)
     monkeypatch.setattr(AI, "RETRY_BUDGET_SECONDS", 30.0)
-    monkeypatch.setattr(AI, "MAX_DOCUMENT_BYTES", 15 * 1024 * 1024)
     monkeypatch.setattr(AI, "MAX_CONCURRENT_CALLS", 4)
     monkeypatch.setattr(AI, "MAX_ANALYSIS_RUNS", 3)
     return monkeypatch
@@ -57,7 +55,6 @@ class TestAISettingsFromEnv:
         assert ai.GOOGLE_API_KEY == ""
         assert ai.GEMINI_MODEL == "gemini-3.6-flash"
         assert ai.GEMINI_TIMEOUT_SECONDS == 30
-        assert ai.MAX_DOCUMENT_BYTES == 15 * 1024 * 1024
         assert ai.RETRY_BUDGET_SECONDS == 55
         assert ai.MAX_CONCURRENT_CALLS == 4
         assert ai.MAX_ANALYSIS_RUNS == 3
@@ -67,7 +64,6 @@ class TestAISettingsFromEnv:
             GOOGLE_API_KEY=FAKE_KEY,
             GEMINI_MODEL="gemini-other",
             GEMINI_TIMEOUT_SECONDS="7.5",
-            AI_MAX_DOCUMENT_BYTES="2048",
             AI_RETRY_BUDGET_SECONDS="30",
             AI_MAX_CONCURRENT_CALLS="2",
             AI_MAX_ANALYSIS_RUNS="5",
@@ -76,7 +72,6 @@ class TestAISettingsFromEnv:
         assert ai.GOOGLE_API_KEY == FAKE_KEY
         assert ai.GEMINI_MODEL == "gemini-other"
         assert ai.GEMINI_TIMEOUT_SECONDS == 7.5
-        assert ai.MAX_DOCUMENT_BYTES == 2048
         assert ai.RETRY_BUDGET_SECONDS == 30
         assert ai.MAX_CONCURRENT_CALLS == 2
         assert ai.MAX_ANALYSIS_RUNS == 5
@@ -86,7 +81,6 @@ class TestAISettingsFromEnv:
 
         assert ai.GEMINI_MODEL == "gemini-3.6-flash"
         assert ai.GEMINI_TIMEOUT_SECONDS == 30
-        assert ai.MAX_DOCUMENT_BYTES == 15 * 1024 * 1024
         assert ai.RETRY_BUDGET_SECONDS == 55
         assert ai.MAX_ANALYSIS_RUNS == 3
 
@@ -147,14 +141,6 @@ class TestValidateAISettings:
 
         validate_ai_settings()
 
-    @pytest.mark.parametrize("size", [0, -5])
-    def test_rejects_non_positive_max_document_bytes(self, ai_settings, size):
-        ai_settings.setattr(AI, "MAX_DOCUMENT_BYTES", size)
-
-        with pytest.raises(ValueError, match="AI_MAX_DOCUMENT_BYTES must be > 0") as exc:
-            validate_ai_settings()
-        assert FAKE_KEY not in str(exc.value)
-
     @pytest.mark.parametrize("name", ["MAX_CONCURRENT_CALLS", "MAX_ANALYSIS_RUNS"])
     def test_rejects_non_positive_limits(self, ai_settings, name):
         ai_settings.setattr(AI, name, 0)
@@ -169,10 +155,12 @@ class TestLifespan:
     def test_startup_runs_validation_and_database_check(self):
         with (
             patch("app.main.validate_ai_settings") as validate,
+            patch("app.main.validate_upload_settings") as validate_uploads,
             patch("app.main.test_connection") as check_db,
             TestClient(app),
         ):
             validate.assert_called_once()
+            validate_uploads.assert_called_once()
             check_db.assert_called_once()
 
     def test_invalid_settings_stop_the_startup(self):

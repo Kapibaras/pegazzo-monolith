@@ -21,6 +21,7 @@ from app.errors.document_analysis import (
     ManualEntryNotAllowedException,
     ManualEntryRequiresOwnerException,
 )
+from app.errors.upload import UploadedFileMismatchException
 from app.models import Document, DocumentAnalysis, car_document_table, driver_document_table, guarantor_document_table
 from app.repositories.document import DocumentRepository
 from app.repositories.document_analysis import DocumentAnalysisRepository
@@ -316,6 +317,46 @@ class TestPromotionRejections:
             _promote(service, ids=[analysis.id])
 
         storage["copy"].assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("declared_type", "status", "manual"),
+        [
+            ("circulation_card", "analyzed", False),
+            ("plates", "uploaded", False),
+            ("circulation_card", "failed", True),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "stored",
+        [
+            StoredObject(size=11, content_type="image/jpeg", etag=ETAG),
+            StoredObject(size=10, content_type="image/png", etag=ETAG),
+        ],
+    )
+    def test_stored_file_different_from_the_declared_one(
+        self,
+        analysis_db,
+        service,
+        storage,
+        declared_type,
+        status,
+        manual,
+        stored,
+    ):
+        analysis = _analysis(
+            analysis_db,
+            declared_type=declared_type,
+            status=status,
+            reason="provider_unavailable" if manual else None,
+        )
+        storage["head"].return_value = stored
+
+        with pytest.raises(UploadedFileMismatchException) as exc:
+            _promote(service, ids=[] if manual else [analysis.id], manual=[analysis.id] if manual else [])
+
+        assert exc.value.code == "uploaded_file_mismatch"
+        storage["copy"].assert_not_called()
+        storage["delete"].assert_not_called()
 
     def test_duplicated_analysis(self, analysis_db, service):
         analysis = _analysis(analysis_db)
