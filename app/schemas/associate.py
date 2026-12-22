@@ -25,6 +25,17 @@ class AssociatePatchSchema(BaseModel):
     telephones: list[str] | None = Field(default=None)
 
 
+class AssociateSummarySchema(BaseModel):
+    """Associate as listed to an administrator: identity and contact only."""
+
+    id: int
+    name: str
+    surnames: str
+    telephones: list[str] | None
+
+    model_config = {"from_attributes": True}
+
+
 class AssociateResponseSchema(BaseModel):
     """Schema for associate response."""
 

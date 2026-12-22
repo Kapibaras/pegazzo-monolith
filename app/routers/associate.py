@@ -11,6 +11,7 @@ from app.schemas.associate import (
     AssociatePatchSchema,
     AssociateResponseSchema,
     AssociateSchema,
+    AssociateSummarySchema,
 )
 from app.schemas.user import ActionSuccess
 from app.services.associate import AssociateService
@@ -26,25 +27,29 @@ router = APIRouter(prefix="/management/cars/associate", tags=["Cars", "Associate
 def create_associate(
     body: AssociateSchema = Body(..., description="Associate data"),
     service: AssociateService = Depends(ServiceFactory.associate_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+    _user: AuthUser = Depends(RequiresAuth([Role.OWNER])),
 ) -> AssociateResponseSchema:
-    """Create a new associate."""
+    """Create a new associate. Owner only."""
     return service.create(data=body)
 
 
 @router.get(
     "",
-    response_model=list[AssociateResponseSchema],
+    response_model=list[AssociateResponseSchema | AssociateSummarySchema],
     status_code=status.HTTP_200_OK,
     dependencies=[reject_unknown_query_params(AssociateListQuerySchema)],
 )
 def list_associates(
     params: Annotated[AssociateListQuerySchema, Query()],
     service: AssociateService = Depends(ServiceFactory.associate_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN, Role.EMPLOYEE])),
-) -> list[AssociateResponseSchema]:
-    """List all associates."""
-    return service.list_all(search=params.search)
+    user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+) -> list[AssociateResponseSchema] | list[AssociateSummarySchema]:
+    """List all associates. Owner and admin.
+
+    An admin gets only `id`, `name`, `surnames` and `telephones` (to pick or filter by an associate); an owner also
+    gets `car_count`.
+    """
+    return service.list_all(user_role=user.role, search=params.search)
 
 
 @router.get(
@@ -55,9 +60,9 @@ def list_associates(
 def get_associate(
     associate_id: int = Path(..., description="Associate id"),
     service: AssociateService = Depends(ServiceFactory.associate_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+    _user: AuthUser = Depends(RequiresAuth([Role.OWNER])),
 ) -> AssociateDetailResponseSchema:
-    """Get an associate with the cars linked to it."""
+    """Get an associate with the cars linked to it. Owner only."""
     return service.get(associate_id=associate_id)
 
 
@@ -70,9 +75,9 @@ def update_associate(
     associate_id: int = Path(..., description="Associate id"),
     body: AssociatePatchSchema = Body(..., description="Fields to update"),
     service: AssociateService = Depends(ServiceFactory.associate_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+    _user: AuthUser = Depends(RequiresAuth([Role.OWNER])),
 ) -> AssociateResponseSchema:
-    """Update an associate."""
+    """Update an associate. Owner only."""
     return service.update(associate_id=associate_id, data=body)
 
 
@@ -84,8 +89,8 @@ def update_associate(
 def delete_associate(
     associate_id: int = Path(..., description="Associate id"),
     service: AssociateService = Depends(ServiceFactory.associate_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+    _user: AuthUser = Depends(RequiresAuth([Role.OWNER])),
 ) -> ActionSuccess:
-    """Delete an associate. Blocked if linked to cars."""
+    """Delete an associate. Blocked if linked to cars. Owner only."""
     service.delete(associate_id=associate_id)
     return {"message": "Associate deleted successfully"}
