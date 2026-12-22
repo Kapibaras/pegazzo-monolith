@@ -54,9 +54,9 @@ class TestAISettingsFromEnv:
         assert ai.GOOGLE_API_KEY == ""
         assert ai.GEMINI_MODEL == "gemini-3.8-flash"
         assert ai.GEMINI_THINKING_LEVEL == "low"
-        assert ai.GEMINI_TIMEOUT_SECONDS == 27
+        assert ai.GEMINI_TIMEOUT_SECONDS == 20
         assert ai.MAX_DOCUMENT_BYTES == 15 * 1024 * 1024
-        assert ai.RETRY_BUDGET_SECONDS == 27
+        assert ai.RETRY_BUDGET_SECONDS == 20
 
     def test_override_by_env(self, load_ai):
         ai = load_ai(
@@ -80,9 +80,9 @@ class TestAISettingsFromEnv:
 
         assert ai.GEMINI_MODEL == "gemini-3.8-flash"
         assert ai.GEMINI_THINKING_LEVEL == "low"
-        assert ai.GEMINI_TIMEOUT_SECONDS == 27
+        assert ai.GEMINI_TIMEOUT_SECONDS == 20
         assert ai.MAX_DOCUMENT_BYTES == 15 * 1024 * 1024
-        assert ai.RETRY_BUDGET_SECONDS == 27
+        assert ai.RETRY_BUDGET_SECONDS == 20
 
 
 @pytest.mark.usefixtures("ai_settings")

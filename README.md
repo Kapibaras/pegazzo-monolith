@@ -183,9 +183,9 @@ Document analysis calls Gemini **synchronously inside the API request** (no Cele
 | `GOOGLE_API_KEY` | Google AI Studio API key for Gemini | — (required outside `LOCAL`) | **Yes** | Local `.env` · Dokploy dev/staging/prod → **API service** |
 | `GEMINI_MODEL` | Gemini model used for extraction | `gemini-3.8-flash` | No | Local `.env` · Dokploy → API service |
 | `GEMINI_THINKING_LEVEL` | Thinking level sent on every extraction call (`low`, `medium`, `high`) | `low` | No | Local `.env` · Dokploy → API service |
-| `GEMINI_TIMEOUT_SECONDS` | Timeout for a single provider call | `27` | No | Local `.env` · Dokploy → API service |
+| `GEMINI_TIMEOUT_SECONDS` | Timeout for a single provider call | `20` | No | Local `.env` · Dokploy → API service |
 | `AI_MAX_DOCUMENT_BYTES` | Max size of each file sent to analysis; same as the frontend upload limit (provisional, final value in PGZ-187) | `15728640` (15 MB) | No | Local `.env` · Dokploy → API service |
-| `AI_RETRY_BUDGET_SECONDS` | Total retry budget within one request (must be `>= GEMINI_TIMEOUT_SECONDS`) | `27` | No | Local `.env` · Dokploy → API service |
+| `AI_RETRY_BUDGET_SECONDS` | Total retry budget within one request (must be `>= GEMINI_TIMEOUT_SECONDS`) | `20` | No | Local `.env` · Dokploy → API service |
 
 > [!IMPORTANT]
 > `GOOGLE_API_KEY` lives **only on the backend API service**. Do not add it to the Celery worker or beat, never log it, and never return it in `/health` or error responses.
