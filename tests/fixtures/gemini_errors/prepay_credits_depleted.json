@@ -1,0 +1,15 @@
+{
+  "source": "synthetic",
+  "captured_on": null,
+  "code": 402,
+  "status": null,
+  "message": "Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.",
+  "details": {
+    "error": {
+      "code": 402,
+      "message": "Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing."
+    }
+  },
+  "expected_class": "quota_or_billing",
+  "note": "Built from the documented error format; not triggered against the API."
+}

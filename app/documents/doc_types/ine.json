@@ -3,7 +3,8 @@
   "label_es": "INE / IFE (credencial para votar)",
   "allowed_entity_types": [
     "driver",
-    "guarantor"
+    "guarantor",
+    "associate"
   ],
   "has_expiry": true,
   "ai_analyzable": true,

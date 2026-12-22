@@ -1,0 +1,16 @@
+{
+  "source": "synthetic",
+  "captured_on": null,
+  "code": 504,
+  "status": "DEADLINE_EXCEEDED",
+  "message": "The request timed out. Please try again.",
+  "details": {
+    "error": {
+      "code": 504,
+      "message": "The request timed out. Please try again.",
+      "status": "DEADLINE_EXCEEDED"
+    }
+  },
+  "expected_class": "transient",
+  "note": "Built from the documented error format; not triggered against the API."
+}

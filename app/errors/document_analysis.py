@@ -133,3 +133,58 @@ class ManualEntryNotAllowedException(PegazzoException):
             detail=f"Analysis '{analysis_id}' cannot be saved by manual entry",
             code="manual_entry_not_allowed",
         )
+
+
+class DeclaredTypeMismatchException(PegazzoException):
+    """Raised when the analysis request declares another type than the upload."""
+
+    def __init__(self, declared_type: str, uploaded_type: str):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"The analysis was uploaded as '{uploaded_type}', not '{declared_type}'",
+            code="declared_type_mismatch",
+        )
+
+
+class DocumentTypeNotAnalyzableException(PegazzoException):
+    """Raised when the declared type is not analyzed by AI (evidence-only documents)."""
+
+    def __init__(self, doc_type: str):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Document type '{doc_type}' is not analyzed; save it as evidence with its section",
+            code="document_type_not_analyzable",
+        )
+
+
+class AnalysisFileInvalidException(PegazzoException):
+    """Raised when a stored file does not have the content type or size declared at upload."""
+
+    def __init__(self, analysis_id: object, index: int):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"File {index} of analysis '{analysis_id}' does not match the declared content type or size",
+            code="analysis_file_invalid",
+        )
+
+
+class AnalysisInProgressException(PegazzoException):
+    """Raised when the analysis is being analyzed by another request."""
+
+    def __init__(self, analysis_id: object):
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Analysis '{analysis_id}' is being analyzed; wait a few seconds and call again",
+            code="analysis_in_progress",
+        )
+
+
+class EntityNotFoundException(PegazzoException):
+    """Raised when the entity of the analysis context does not exist."""
+
+    def __init__(self, entity_type: str, entity_id: str):
+        super().__init__(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"The {entity_type} '{entity_id}' was not found",
+            code="entity_not_found",
+        )

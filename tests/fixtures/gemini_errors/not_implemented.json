@@ -1,0 +1,16 @@
+{
+  "source": "synthetic",
+  "captured_on": null,
+  "code": 501,
+  "status": "UNIMPLEMENTED",
+  "message": "Operation is not implemented, or supported, or enabled.",
+  "details": {
+    "error": {
+      "code": 501,
+      "message": "Operation is not implemented, or supported, or enabled.",
+      "status": "UNIMPLEMENTED"
+    }
+  },
+  "expected_class": "configuration",
+  "note": "Built from the documented error format; not triggered against the API."
+}

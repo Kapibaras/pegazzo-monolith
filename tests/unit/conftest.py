@@ -9,6 +9,7 @@ from app.dependencies import RepositoryFactory
 from app.enum.auth import Role
 from app.main import app
 from app.models.users import User
+from app.storage import r2
 from tests.mocks import (
     AssociateRepositoryMock,
     BalanceRepositoryMock,
@@ -48,6 +49,35 @@ def disable_metrics_listener(monkeypatch):
         "app.database.events.transaction_metrics_after_flush",
         lambda *_args, **_kwargs: None,
     )
+
+
+class MemoryBreaker:
+    """In-memory provider breaker."""
+
+    def __init__(self):
+        self.opened = False
+        self.reasons = []
+
+    async def is_open(self):
+        return self.opened
+
+    async def trip(self, reason):
+        self.opened = True
+        self.reasons.append(reason)
+
+
+@pytest.fixture(autouse=True)
+def breaker():
+    memory = MemoryBreaker()
+    with patch("app.documents.extraction.retry.provider_breaker", return_value=memory):
+        yield memory
+
+
+@pytest.fixture(autouse=True)
+def reset_r2_client():
+    r2.build_client.cache_clear()
+    yield
+    r2.build_client.cache_clear()
 
 
 @pytest.fixture(autouse=True)
