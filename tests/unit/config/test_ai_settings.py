@@ -11,6 +11,7 @@ from app.main import app
 AI_ENV_VARS = (
     "GOOGLE_API_KEY",
     "GEMINI_MODEL",
+    "GEMINI_THINKING_LEVEL",
     "GEMINI_TIMEOUT_SECONDS",
     "AI_MAX_DOCUMENT_BYTES",
     "AI_RETRY_BUDGET_SECONDS",
@@ -51,15 +52,17 @@ class TestAISettingsFromEnv:
         ai = load_ai()
 
         assert ai.GOOGLE_API_KEY == ""
-        assert ai.GEMINI_MODEL == "gemini-3.6-flash"
-        assert ai.GEMINI_TIMEOUT_SECONDS == 20
+        assert ai.GEMINI_MODEL == "gemini-3.8-flash"
+        assert ai.GEMINI_THINKING_LEVEL == "low"
+        assert ai.GEMINI_TIMEOUT_SECONDS == 27
         assert ai.MAX_DOCUMENT_BYTES == 15 * 1024 * 1024
-        assert ai.RETRY_BUDGET_SECONDS == 20
+        assert ai.RETRY_BUDGET_SECONDS == 27
 
     def test_override_by_env(self, load_ai):
         ai = load_ai(
             GOOGLE_API_KEY=FAKE_KEY,
             GEMINI_MODEL="gemini-other",
+            GEMINI_THINKING_LEVEL="medium",
             GEMINI_TIMEOUT_SECONDS="7.5",
             AI_MAX_DOCUMENT_BYTES="2048",
             AI_RETRY_BUDGET_SECONDS="30",
@@ -67,6 +70,7 @@ class TestAISettingsFromEnv:
 
         assert ai.GOOGLE_API_KEY == FAKE_KEY
         assert ai.GEMINI_MODEL == "gemini-other"
+        assert ai.GEMINI_THINKING_LEVEL == "medium"
         assert ai.GEMINI_TIMEOUT_SECONDS == 7.5
         assert ai.MAX_DOCUMENT_BYTES == 2048
         assert ai.RETRY_BUDGET_SECONDS == 30
@@ -74,10 +78,11 @@ class TestAISettingsFromEnv:
     def test_empty_variables_fall_back_to_defaults(self, load_ai):
         ai = load_ai(**dict.fromkeys(AI_ENV_VARS, ""))
 
-        assert ai.GEMINI_MODEL == "gemini-3.6-flash"
-        assert ai.GEMINI_TIMEOUT_SECONDS == 20
+        assert ai.GEMINI_MODEL == "gemini-3.8-flash"
+        assert ai.GEMINI_THINKING_LEVEL == "low"
+        assert ai.GEMINI_TIMEOUT_SECONDS == 27
         assert ai.MAX_DOCUMENT_BYTES == 15 * 1024 * 1024
-        assert ai.RETRY_BUDGET_SECONDS == 20
+        assert ai.RETRY_BUDGET_SECONDS == 27
 
 
 @pytest.mark.usefixtures("ai_settings")

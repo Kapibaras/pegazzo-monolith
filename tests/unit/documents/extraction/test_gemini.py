@@ -87,7 +87,7 @@ class TestExtract:
         assert config.response_schema == build_response_schema("ine")
         assert config.temperature == 0
         assert config.media_resolution is None
-        assert config.thinking_config is None
+        assert config.thinking_config.thinking_level == types.ThinkingLevel.LOW
 
     def test_media_resolution_and_thinking_options(self, extractor, genai_client, response_factory, jpeg):
         genai_client.aio.models.generate_content.return_value = response_factory(INE_OUTPUT)
@@ -95,12 +95,12 @@ class TestExtract:
         _extract(
             extractor,
             [ExtractionFile(jpeg, "image/jpeg")],
-            options=ExtractionOptions(media_resolution="high", thinking_level="low"),
+            options=ExtractionOptions(media_resolution="high", thinking_level="medium"),
         )
 
         config = _call_kwargs(genai_client)["config"]
         assert config.media_resolution == types.MediaResolution.MEDIA_RESOLUTION_HIGH
-        assert config.thinking_config.thinking_level == types.ThinkingLevel.LOW
+        assert config.thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
 
     def test_detected_type_different_from_declared_is_returned(self, extractor, genai_client, response_factory, jpeg):
         genai_client.aio.models.generate_content.return_value = response_factory(

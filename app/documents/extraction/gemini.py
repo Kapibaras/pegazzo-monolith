@@ -148,9 +148,8 @@ class GeminiExtractor:
         return self._client
 
     def _config(self, declared_type: str, options: ExtractionOptions) -> types.GenerateContentConfig:
-        extra: dict[str, Any] = {}
-        if options.thinking_level:
-            extra["thinking_config"] = types.ThinkingConfig(thinking_level=options.thinking_level.upper())
+        thinking_level = options.thinking_level or AI.GEMINI_THINKING_LEVEL
+        extra: dict[str, Any] = {"thinking_config": types.ThinkingConfig(thinking_level=thinking_level.upper())}
         if options.media_resolution:
             extra["media_resolution"] = types.MediaResolution[f"MEDIA_RESOLUTION_{options.media_resolution.upper()}"]
         return types.GenerateContentConfig(

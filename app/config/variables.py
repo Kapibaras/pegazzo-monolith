@@ -55,10 +55,11 @@ class AI:
     """AI document analysis provider (Gemini) configuration."""
 
     GOOGLE_API_KEY: str = os.getenv("GOOGLE_API_KEY", "")
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL") or "gemini-3.6-flash"
-    GEMINI_TIMEOUT_SECONDS: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS") or "20")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL") or "gemini-3.8-flash"
+    GEMINI_THINKING_LEVEL: str = os.getenv("GEMINI_THINKING_LEVEL") or "low"
+    GEMINI_TIMEOUT_SECONDS: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS") or "27")
     MAX_DOCUMENT_BYTES: int = int(os.getenv("AI_MAX_DOCUMENT_BYTES") or "15728640")
-    RETRY_BUDGET_SECONDS: float = float(os.getenv("AI_RETRY_BUDGET_SECONDS") or "20")
+    RETRY_BUDGET_SECONDS: float = float(os.getenv("AI_RETRY_BUDGET_SECONDS") or "27")
 
 
 class AUTHORIZATION:
