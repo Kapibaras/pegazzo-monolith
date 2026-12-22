@@ -2,12 +2,15 @@ import pytest
 
 from app.documents.validation.consistency import (
     amounts_sum,
+    birth_before_issue_year,
     curp_birth_date,
     curp_sex,
     dates_in_order,
     distrusted_fields,
     elector_key_birth_date,
     elector_key_sex,
+    rfc_birth_date,
+    rfc_curp,
     run_consistency,
 )
 from app.enum.document import ValidationReason
@@ -44,6 +47,34 @@ class TestEncodedBirthDateAndSex:
         assert not elector_key_sex(ELECTOR_KEY, "H")
 
 
+class TestRfcBirthDate:
+    """Birth date encoded in a person RFC, against a date and against the CURP."""
+
+    def test_rfc_birth_date(self):
+        assert rfc_birth_date("HEGG560427AB1", "1956-04-27")
+        assert not rfc_birth_date("HEGG560427AB1", "1956-04-28")
+
+    @pytest.mark.parametrize(
+        ("rfc", "consistent"),
+        [
+            ("HEGG560427AB1", True),
+            ("HEGG650427AB1", False),
+            ("ABC560427AB1", True),
+            ("XAXX010101000", True),
+            ("XEXX010101000", True),
+        ],
+        ids=["same date", "different date", "legal entity", "generic national", "generic foreign"],
+    )
+    def test_rfc_curp(self, rfc, consistent):
+        assert rfc_curp(rfc, CURP) is consistent
+
+    def test_rfc_curp_fails_the_certificate_rfc(self):
+        checks = [{"check": "rfc_curp", "fields": ["rfc", "curp"]}]
+
+        assert run_consistency(checks, {"rfc": "HEGG650427AB1", "curp": CURP}) == [ValidationReason.INCONSISTENT_BIRTH_DATE]
+        assert run_consistency(checks, {"rfc": "HEGG650427AB1"}) == []
+
+
 class TestAmountsAndDates:
     """Invoice totals and date order."""
 
@@ -72,6 +103,19 @@ class TestAmountsAndDates:
     )
     def test_dates_in_order(self, earlier, later, in_order):
         assert dates_in_order(earlier, later) is in_order
+
+    @pytest.mark.parametrize(
+        ("birth_date", "issue_year", "in_order"),
+        [
+            ("1956-04-27", "2016", True),
+            ("2005-12-31", "2006", True),
+            ("2006-01-01", "2006", False),
+            ("2010-06-03", "2006", False),
+        ],
+        ids=["before", "year before", "same year", "after"],
+    )
+    def test_birth_before_issue_year(self, birth_date, issue_year, in_order):
+        assert birth_before_issue_year(birth_date, issue_year) is in_order
 
 
 class TestRunConsistency:

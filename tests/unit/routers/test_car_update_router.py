@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.models.car import Associate, Insurance
+from app.models.car import Associate
 from tests.unit.conftest import IMAGES_PUBLIC_URL
 from tests.unit.routers.test_car_router import BASE_PAYLOAD
 
@@ -29,14 +29,13 @@ class TestUpdateCar:
     def test_update_several_fields(self, authorized_client, created_car):
         response = authorized_client.patch(
             f"{ENDPOINT}/{created_car}",
-            json={"color": "Negro", "odometer": 1500, "policyType": "BASIC", "features": {"ac": True}},
+            json={"color": "Negro", "odometer": 1500, "features": {"ac": True}},
         )
 
         assert response.status_code == 200
         data = response.json()
         assert data["color"] == "Negro"
         assert data["odometer"] == 1500
-        assert data["policyType"] == "BASIC"
         assert data["features"] == {"ac": True}
         # Untouched fields keep their value
         assert data["make"] == "Toyota"
@@ -74,36 +73,14 @@ class TestUpdateCar:
         assert response.status_code == 400
         assert "plate" in response.json()["detail"]
 
-    def test_update_policy_expiration_in_the_past(self, authorized_client, created_car):
+    def test_former_policy_fields_are_not_car_fields(self, authorized_client, created_car):
         response = authorized_client.patch(
             f"{ENDPOINT}/{created_car}",
-            json={"policyExpirationDate": _future(-1)},
+            json={"policyExpirationDate": _future(400), "insuranceProviderId": 999, "policyType": "BASIC"},
         )
 
-        assert response.status_code == 400
-        assert response.json()["detail"] == "Policy expiration date must not be in the past"
-
-    def test_update_policy_expiration_in_the_future(self, authorized_client, created_car):
-        response = authorized_client.patch(
-            f"{ENDPOINT}/{created_car}",
-            json={"policyExpirationDate": _future(400)},
-        )
-
-        assert response.status_code == 200
-
-    def test_update_insurance_provider_must_exist(self, authorized_client, created_car):
-        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"insuranceProviderId": 999})
-
-        assert response.status_code == 400
-        assert "Insurance provider" in response.json()["detail"]
-
-    def test_update_insurance_provider_success(self, authorized_client, created_car):
-        authorized_client.car_repo.insurances.append(Insurance(id=2, name="GNP", telephones=["+520000000000"]))
-
-        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"insuranceProviderId": 2})
-
-        assert response.status_code == 200
-        assert response.json()["insuranceProviderId"] == 2
+        assert response.status_code == 422
+        assert "At least one field" in response.text
 
     def test_update_associate_must_exist(self, authorized_client, created_car):
         response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"associateId": 999})
@@ -294,7 +271,7 @@ class TestUpdateCar:
     def test_update_naive_datetime_is_rejected(self, authorized_client, created_car):
         response = authorized_client.patch(
             f"{ENDPOINT}/{created_car}",
-            json={"policyExpirationDate": "2099-01-01T00:00:00"},
+            json={"batteryDate": "2099-01-01T00:00:00"},
         )
 
         assert response.status_code == 422
@@ -346,6 +323,7 @@ class TestUpdateCarStatus:
 
         assert response.status_code == 400
         assert "archived" in response.json()["detail"]
+        assert response.json()["code"] == "car_archived"
         assert authorized_client.car_repo.get_by_id(created_car).status == "ARCHIVED"
 
     def test_update_status_invalid_value(self, authorized_client, created_car):

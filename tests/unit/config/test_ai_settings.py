@@ -13,6 +13,8 @@ AI_ENV_VARS = (
     "GEMINI_MODEL",
     "GEMINI_TIMEOUT_SECONDS",
     "AI_RETRY_BUDGET_SECONDS",
+    "AI_MAX_CONCURRENT_CALLS",
+    "AI_MAX_ANALYSIS_RUNS",
 )
 FAKE_KEY = "fake-google-api-key-for-tests"
 
@@ -37,8 +39,10 @@ def load_ai(monkeypatch):
 def ai_settings(monkeypatch):
     monkeypatch.setattr(validation, "ENVIRONMENT", "LOCAL")
     monkeypatch.setattr(AI, "GOOGLE_API_KEY", FAKE_KEY)
-    monkeypatch.setattr(AI, "GEMINI_TIMEOUT_SECONDS", 20.0)
-    monkeypatch.setattr(AI, "RETRY_BUDGET_SECONDS", 20.0)
+    monkeypatch.setattr(AI, "GEMINI_TIMEOUT_SECONDS", 30.0)
+    monkeypatch.setattr(AI, "RETRY_BUDGET_SECONDS", 30.0)
+    monkeypatch.setattr(AI, "MAX_CONCURRENT_CALLS", 4)
+    monkeypatch.setattr(AI, "MAX_ANALYSIS_RUNS", 3)
     return monkeypatch
 
 
@@ -50,8 +54,10 @@ class TestAISettingsFromEnv:
 
         assert ai.GOOGLE_API_KEY == ""
         assert ai.GEMINI_MODEL == "gemini-3.6-flash"
-        assert ai.GEMINI_TIMEOUT_SECONDS == 20
-        assert ai.RETRY_BUDGET_SECONDS == 20
+        assert ai.GEMINI_TIMEOUT_SECONDS == 30
+        assert ai.RETRY_BUDGET_SECONDS == 55
+        assert ai.MAX_CONCURRENT_CALLS == 4
+        assert ai.MAX_ANALYSIS_RUNS == 3
 
     def test_override_by_env(self, load_ai):
         ai = load_ai(
@@ -59,19 +65,24 @@ class TestAISettingsFromEnv:
             GEMINI_MODEL="gemini-other",
             GEMINI_TIMEOUT_SECONDS="7.5",
             AI_RETRY_BUDGET_SECONDS="30",
+            AI_MAX_CONCURRENT_CALLS="2",
+            AI_MAX_ANALYSIS_RUNS="5",
         )
 
         assert ai.GOOGLE_API_KEY == FAKE_KEY
         assert ai.GEMINI_MODEL == "gemini-other"
         assert ai.GEMINI_TIMEOUT_SECONDS == 7.5
         assert ai.RETRY_BUDGET_SECONDS == 30
+        assert ai.MAX_CONCURRENT_CALLS == 2
+        assert ai.MAX_ANALYSIS_RUNS == 5
 
     def test_empty_variables_fall_back_to_defaults(self, load_ai):
         ai = load_ai(**dict.fromkeys(AI_ENV_VARS, ""))
 
         assert ai.GEMINI_MODEL == "gemini-3.6-flash"
-        assert ai.GEMINI_TIMEOUT_SECONDS == 20
-        assert ai.RETRY_BUDGET_SECONDS == 20
+        assert ai.GEMINI_TIMEOUT_SECONDS == 30
+        assert ai.RETRY_BUDGET_SECONDS == 55
+        assert ai.MAX_ANALYSIS_RUNS == 3
 
 
 @pytest.mark.usefixtures("ai_settings")
@@ -99,24 +110,43 @@ class TestValidateAISettings:
 
         validate_ai_settings()
 
-    @pytest.mark.parametrize("timeout", [0, -1])
-    def test_rejects_non_positive_timeout(self, ai_settings, timeout):
+    @pytest.mark.parametrize("timeout", [0, -1, 9.9])
+    def test_rejects_timeout_below_the_provider_minimum(self, ai_settings, timeout):
         ai_settings.setattr(AI, "GEMINI_TIMEOUT_SECONDS", timeout)
 
-        with pytest.raises(ValueError, match="GEMINI_TIMEOUT_SECONDS must be > 0") as exc:
+        with pytest.raises(ValueError, match="GEMINI_TIMEOUT_SECONDS must be >= 10") as exc:
             validate_ai_settings()
         assert FAKE_KEY not in str(exc.value)
 
     def test_rejects_budget_lower_than_timeout(self, ai_settings):
-        ai_settings.setattr(AI, "GEMINI_TIMEOUT_SECONDS", 15.0)
-        ai_settings.setattr(AI, "RETRY_BUDGET_SECONDS", 10.0)
+        ai_settings.setattr(AI, "GEMINI_TIMEOUT_SECONDS", 30.0)
+        ai_settings.setattr(AI, "RETRY_BUDGET_SECONDS", 25.0)
 
         with pytest.raises(ValueError, match="AI_RETRY_BUDGET_SECONDS") as exc:
             validate_ai_settings()
         assert FAKE_KEY not in str(exc.value)
 
+    def test_rejects_a_budget_that_outlives_the_claim(self, ai_settings):
+        ai_settings.setattr(AI, "RETRY_BUDGET_SECONDS", 120.0)
+
+        with pytest.raises(ValueError, match="below the claim expiry") as exc:
+            validate_ai_settings()
+        assert FAKE_KEY not in str(exc.value)
+
     def test_accepts_budget_equal_to_timeout(self):
         validate_ai_settings()
+
+    def test_storage_time_is_not_counted_since_the_claim_is_refreshed_before_the_provider(self, ai_settings):
+        ai_settings.setattr(AI, "RETRY_BUDGET_SECONDS", 100.0)
+
+        validate_ai_settings()
+
+    @pytest.mark.parametrize("name", ["MAX_CONCURRENT_CALLS", "MAX_ANALYSIS_RUNS"])
+    def test_rejects_non_positive_limits(self, ai_settings, name):
+        ai_settings.setattr(AI, name, 0)
+
+        with pytest.raises(ValueError, match=f"AI_{name} must be > 0"):
+            validate_ai_settings()
 
 
 class TestLifespan:

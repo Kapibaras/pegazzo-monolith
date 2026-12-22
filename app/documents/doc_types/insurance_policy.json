@@ -106,6 +106,9 @@
       "vin"
     ],
     "rules": {
+      "insured_name": [
+        "person_name"
+      ],
       "policy_number": [
         "non_empty"
       ],

@@ -8,6 +8,7 @@ from app.documents.validation.acceptance import evaluate_acceptance, expiry_date
 from app.documents.validation.consistency import distrusted_fields, inconsistent_key_fields
 from app.documents.validation.cross_checks import run_cross_checks
 from app.documents.validation.engine import TRUSTED_CHECKS, FieldResult, Level1Result
+from app.documents.validation.initials import name_initials_mismatches
 from app.documents.validation.mapping import build_prefill, form_mapping, mapping_sources
 from app.enum.document import FieldCheck, RejectionReason, ValidationReason, ValidationWarningCode
 
@@ -111,8 +112,9 @@ def validate_level2(
     *entity* holds the form fields of the existing entity; *insurer_catalog* is `(id, name)` of the insurers.
     A failing consistency check rejects the document when one of its fields is a key field; otherwise its
     `distrust` field, if any, is not prefilled nor cross-checked. A cross-check conflict rejects the document
-    (`cross_check_conflict`). Only failures and unverified values of fields that fill the form are warned. A
-    document that is not acceptable gets no prefill and no warnings.
+    (`cross_check_conflict`). Only failures and unverified values of fields that fill the form are warned, plus
+    a code (CURP) that does not start with the initials of the read names (`name_initials_mismatch`, a warning
+    only). A document that is not acceptable gets no prefill and no warnings.
     """
     spec = get_doc_type_spec(declared_type) or {}
     validation = spec.get("validation", {})
@@ -132,6 +134,10 @@ def validate_level2(
         prefill, insurer_warnings = build_prefill(mapping, fields, insurer_catalog)
         warnings.extend(_unverified_prefilled(fields, mapping, prefill))
         warnings.extend(ValidationWarning(code, field) for code, field in insurer_warnings)
+        warnings.extend(
+            ValidationWarning(ValidationWarningCode.NAME_INITIALS_MISMATCH, field)
+            for field in name_initials_mismatches(validation.get("name_initials", []), fields)
+        )
         warnings = _with_form_fields(warnings, mapping)
     return AnalysisValidationResult(
         fields=fields,

@@ -3,7 +3,8 @@
   "label_es": "INE / IFE (credencial para votar)",
   "allowed_entity_types": [
     "driver",
-    "guarantor"
+    "guarantor",
+    "associate"
   ],
   "has_expiry": true,
   "ai_analyzable": true,
@@ -65,6 +66,18 @@
       "expiry_year"
     ],
     "rules": {
+      "full_name": [
+        "person_name"
+      ],
+      "given_name": [
+        "person_name"
+      ],
+      "first_surname": [
+        "person_name"
+      ],
+      "second_surname": [
+        "person_name"
+      ],
       "curp": [
         "curp"
       ],
@@ -125,6 +138,13 @@
           "issue_year",
           "expiry_year"
         ]
+      },
+      {
+        "check": "birth_before_issue_year",
+        "fields": [
+          "date_of_birth",
+          "issue_year"
+        ]
       }
     ],
     "cross_checks": [
@@ -138,6 +158,14 @@
           "name",
           "surnames"
         ]
+      }
+    ],
+    "name_initials": [
+      {
+        "code": "curp",
+        "first_surname": "first_surname",
+        "second_surname": "second_surname",
+        "given_name": "given_name"
       }
     ]
   },

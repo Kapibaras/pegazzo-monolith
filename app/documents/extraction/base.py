@@ -15,13 +15,25 @@ class ExtractionFile(NamedTuple):
 
 
 @dataclass(frozen=True)
+class PreparedFile:
+    """A file ready to be sent. ``pages`` are the 0-based pages kept (``None`` = image or whole PDF)."""
+
+    data: bytes
+    mime_type: str
+    pages: list[int] | None
+    pages_sent: int
+
+
+@dataclass(frozen=True)
 class ExtractionOptions:
-    """Per-call extraction options."""
+    """Per-call extraction options; ``prepared`` carries files already prepared once for every retry."""
 
     analysis_id: str | None = None
     attempt: int = 1
+    timeout_seconds: float | None = None
     media_resolution: MediaResolution | None = None
     thinking_level: ThinkingLevel | None = None
+    prepared: tuple[PreparedFile, ...] | None = None
 
 
 @dataclass(frozen=True)

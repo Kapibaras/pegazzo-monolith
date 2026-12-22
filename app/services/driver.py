@@ -2,8 +2,10 @@ from datetime import UTC, datetime
 
 from sqlalchemy.exc import IntegrityError
 
+from app.documents.validation.protection import protected_changes
 from app.enum.crm import DriverStatus, ImageEntityType
 from app.errors.database import DBOperationError
+from app.errors.document_analysis import FieldRequiresOwnerException
 from app.errors.driver import (
     DriverAlreadyExpelledException,
     DriverExpelledException,
@@ -217,11 +219,20 @@ class DriverService:
             expulsion=expulsion,
         )
 
-    def update_driver(self, driver_id: str, data: DriverPatchSchema) -> Driver:
-        """Update a driver's fields partially (excludes status)."""
+    def update_driver(self, driver_id: str, data: DriverPatchSchema, user_role: str) -> Driver:
+        """Update a driver's fields partially (excludes status).
+
+        Only an owner can change a document-sourced field (`field_requires_owner`).
+        """
         driver = self.repository.get_by_id(driver_id)
         if not driver:
             raise DriverNotFoundException(driver_id)
+
+        sent = data.model_dump(exclude_unset=True)
+        locked, kept = protected_changes(user_role, "driver", sent, driver)
+        if locked:
+            raise FieldRequiresOwnerException(locked)
+        data = data.model_copy(update={field: getattr(driver, field) for field in sent.keys() - kept.keys()})
 
         if (
             "license_validity" in data.model_fields_set
