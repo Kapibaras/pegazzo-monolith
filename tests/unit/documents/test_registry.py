@@ -42,6 +42,9 @@ class TestDocumentRegistry:
         assert is_valid_for_entity("ine", "driver") is True
         assert is_valid_for_entity("ine", "guarantor") is True
         assert is_valid_for_entity("driver_license", "driver") is True
+        assert is_valid_for_entity("ine", "associate") is True
+        assert is_valid_for_entity("driver_license", "associate") is True
+        assert is_valid_for_entity("tax_status_certificate", "associate") is True
 
     def test_is_valid_for_entity_rejects_incompatible(self):
         assert is_valid_for_entity("ine", "car") is False
@@ -104,6 +107,39 @@ class TestRegistrationHelpers:
         from app.documents.registry import get_max_files
 
         assert get_max_files("ine") == 2
+
+    @pytest.mark.parametrize(
+        ("doc_type", "expected"),
+        [
+            ("ine", 5),
+            ("driver_license", 5),
+            ("circulation_card", 5),
+            ("invoice_letter", 5),
+            ("tax_status_certificate", 5),
+            ("proof_of_address", 5),
+            ("invoice", 10),
+            ("insurance_policy", 30),
+            ("credit_contract", 60),
+            ("amortization_table", 60),
+        ],
+    )
+    def test_max_pages_per_type(self, doc_type, expected):
+        from app.documents.registry import get_max_pages
+
+        assert get_max_pages(doc_type) == expected
+
+    def test_max_pages_defaults_to_ten(self):
+        from app.documents.registry import DEFAULT_MAX_PAGES, get_max_pages
+
+        assert DEFAULT_MAX_PAGES == 10
+        assert get_max_pages("unknown_type") == DEFAULT_MAX_PAGES
+
+    def test_every_analyzable_type_has_a_page_limit(self):
+        from app.documents.registry import get_all_specs
+
+        missing = [name for name, spec in get_all_specs().items() if spec.get("ai_analyzable") and "max_pages" not in spec]
+
+        assert missing == []
 
     def test_max_files_defaults_to_one(self):
         from app.documents.registry import get_max_files

@@ -1,0 +1,15 @@
+{
+  "source": "probe",
+  "captured_on": "2026-12-06",
+  "code": 400,
+  "status": "INVALID_ARGUMENT",
+  "message": "Manually set deadline 2s is too short. Minimum allowed deadline is 10s.",
+  "details": {
+    "error": {
+      "code": 400,
+      "message": "Manually set deadline 2s is too short. Minimum allowed deadline is 10s.",
+      "status": "INVALID_ARGUMENT"
+    }
+  },
+  "expected_class": "configuration"
+}

@@ -4,7 +4,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.models.car import Associate, Insurance
+from app.models.car import Associate
+from tests.unit.conftest import IMAGES_PUBLIC_URL
 from tests.unit.routers.test_car_router import BASE_PAYLOAD
 
 ENDPOINT = "/pegazzo/management/cars"
@@ -28,14 +29,13 @@ class TestUpdateCar:
     def test_update_several_fields(self, authorized_client, created_car):
         response = authorized_client.patch(
             f"{ENDPOINT}/{created_car}",
-            json={"color": "Negro", "odometer": 1500, "policyType": "BASIC", "features": {"ac": True}},
+            json={"color": "Negro", "odometer": 1500, "features": {"ac": True}},
         )
 
         assert response.status_code == 200
         data = response.json()
         assert data["color"] == "Negro"
         assert data["odometer"] == 1500
-        assert data["policyType"] == "BASIC"
         assert data["features"] == {"ac": True}
         # Untouched fields keep their value
         assert data["make"] == "Toyota"
@@ -73,36 +73,14 @@ class TestUpdateCar:
         assert response.status_code == 400
         assert "plate" in response.json()["detail"]
 
-    def test_update_policy_expiration_in_the_past(self, authorized_client, created_car):
+    def test_former_policy_fields_are_not_car_fields(self, authorized_client, created_car):
         response = authorized_client.patch(
             f"{ENDPOINT}/{created_car}",
-            json={"policyExpirationDate": _future(-1)},
+            json={"policyExpirationDate": _future(400), "insuranceProviderId": 999, "policyType": "BASIC"},
         )
 
-        assert response.status_code == 400
-        assert response.json()["detail"] == "Policy expiration date must not be in the past"
-
-    def test_update_policy_expiration_in_the_future(self, authorized_client, created_car):
-        response = authorized_client.patch(
-            f"{ENDPOINT}/{created_car}",
-            json={"policyExpirationDate": _future(400)},
-        )
-
-        assert response.status_code == 200
-
-    def test_update_insurance_provider_must_exist(self, authorized_client, created_car):
-        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"insuranceProviderId": 999})
-
-        assert response.status_code == 400
-        assert "Insurance provider" in response.json()["detail"]
-
-    def test_update_insurance_provider_success(self, authorized_client, created_car):
-        authorized_client.car_repo.insurances.append(Insurance(id=2, name="GNP", telephones=["+520000000000"]))
-
-        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"insuranceProviderId": 2})
-
-        assert response.status_code == 200
-        assert response.json()["insuranceProviderId"] == 2
+        assert response.status_code == 422
+        assert "At least one field" in response.text
 
     def test_update_associate_must_exist(self, authorized_client, created_car):
         response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"associateId": 999})
@@ -120,16 +98,90 @@ class TestUpdateCar:
         car = authorized_client.car_repo.get_by_id(created_car)
         assert [a.id for a in car.associate] == [2]
 
+    @pytest.mark.usefixtures("stored_uploads")
     def test_update_image_urls(self, authorized_client, created_car):
-        response = authorized_client.patch(
-            f"{ENDPOINT}/{created_car}",
-            json={"agencyImage": "https://img.example/a.png", "photos": ["https://img.example/1.png"]},
-        )
+        agency = f"{IMAGES_PUBLIC_URL}/car_agency_image/{created_car}/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.jpg"
+        photo = f"{IMAGES_PUBLIC_URL}/car_photo/{created_car}/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.jpg"
+
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"agencyImage": agency, "photos": [photo]})
 
         assert response.status_code == 200
         data = response.json()
-        assert data["agencyImage"] == "https://img.example/a.png"
-        assert data["photos"] == ["https://img.example/1.png"]
+        assert data["agencyImage"] == agency
+        assert data["photos"] == [photo]
+
+    @pytest.mark.usefixtures("stored_uploads")
+    @pytest.mark.parametrize(
+        ("field", "path"),
+        [
+            ("agencyImage", None),
+            ("agencyImage", "car_agency_image/OTHER-CAR"),
+            ("agencyImage", "car_photo/{car}"),
+            ("photos", None),
+            ("photos", "car_agency_image/{car}"),
+        ],
+    )
+    def test_update_rejects_images_not_issued_for_the_car(self, authorized_client, created_car, field, path):
+        url = (
+            f"{IMAGES_PUBLIC_URL}/{path.format(car=created_car)}/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.jpg"
+            if path
+            else "https://img.example/a.png"
+        )
+        body = {field: [url] if field == "photos" else url}
+
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json=body)
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "invalid_upload_reference"
+
+    @pytest.mark.usefixtures("stored_uploads")
+    @pytest.mark.parametrize(
+        ("current", "field", "slot"),
+        [
+            ("agency_image", "photos", "car_agency_image"),
+            ("photos", "agencyImage", "car_photo"),
+        ],
+    )
+    def test_update_rejects_an_image_of_the_car_moved_to_another_slot(
+        self,
+        authorized_client,
+        created_car,
+        current,
+        field,
+        slot,
+    ):
+        url = f"{IMAGES_PUBLIC_URL}/{slot}/{created_car}/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.jpg"
+        car = authorized_client.car_repo.get_by_id(created_car)
+        setattr(car, current, [url] if current == "photos" else url)
+
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={field: [url] if field == "photos" else url})
+
+        assert response.status_code == 400
+        assert response.json()["code"] == "invalid_upload_reference"
+
+    def test_update_checks_the_other_fields_before_the_storage(self, authorized_client, created_car, stored_uploads):
+        photo = f"{IMAGES_PUBLIC_URL}/car_photo/{created_car}/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.jpg"
+
+        response = authorized_client.patch(
+            f"{ENDPOINT}/{created_car}",
+            json={"isFinancedLiquidated": False, "photos": [photo]},
+        )
+
+        assert response.status_code == 400
+        assert "financing" in response.json()["detail"].lower()
+        stored_uploads.head_image.assert_not_called()
+        stored_uploads.delete_image.assert_not_called()
+
+    def test_update_keeps_images_the_car_already_has(self, authorized_client, created_car):
+        car = authorized_client.car_repo.get_by_id(created_car)
+        car.photos = ["https://legacy.example/transferred.jpg"]
+
+        response = authorized_client.patch(
+            f"{ENDPOINT}/{created_car}",
+            json={"photos": ["https://legacy.example/transferred.jpg"]},
+        )
+
+        assert response.status_code == 200
 
     def test_update_to_not_liquidated_requires_financing_data(self, authorized_client, created_car):
         response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"isFinancedLiquidated": False})
@@ -219,7 +271,7 @@ class TestUpdateCar:
     def test_update_naive_datetime_is_rejected(self, authorized_client, created_car):
         response = authorized_client.patch(
             f"{ENDPOINT}/{created_car}",
-            json={"policyExpirationDate": "2099-01-01T00:00:00"},
+            json={"batteryDate": "2099-01-01T00:00:00"},
         )
 
         assert response.status_code == 422
@@ -271,6 +323,7 @@ class TestUpdateCarStatus:
 
         assert response.status_code == 400
         assert "archived" in response.json()["detail"]
+        assert response.json()["code"] == "car_archived"
         assert authorized_client.car_repo.get_by_id(created_car).status == "ARCHIVED"
 
     def test_update_status_invalid_value(self, authorized_client, created_car):

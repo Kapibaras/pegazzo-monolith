@@ -1,6 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
+from app.config.constants import StorageConfig
 from app.storage.r2 import (
+    _get_client,
     generate_document_read_url,
     generate_document_upload_url,
     get_image_public_url,
@@ -162,3 +165,25 @@ class TestR2Storage:
         assert soft_delete_image("https://other.example/img.png") is False
 
         mock_client.copy_object.assert_not_called()
+
+
+class TestR2Client:
+    """The R2 client is created once, with bounded timeouts and standard retries."""
+
+    @patch("app.storage.r2.boto3.client")
+    def test_client_is_created_once_and_shared(self, mock_boto_client):
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            clients = list(pool.map(lambda _: _get_client(), range(32)))
+
+        mock_boto_client.assert_called_once()
+        assert all(client is clients[0] for client in clients)
+
+    @patch("app.storage.r2.boto3.client")
+    def test_client_has_timeouts_and_standard_retries(self, mock_boto_client):
+        _get_client()
+
+        config = mock_boto_client.call_args.kwargs["config"]
+        assert config.connect_timeout == StorageConfig.CONNECT_TIMEOUT_SECONDS
+        assert config.read_timeout == StorageConfig.READ_TIMEOUT_SECONDS
+        assert config.retries == {"mode": "standard", "max_attempts": StorageConfig.MAX_ATTEMPTS}
+        assert config.signature_version == "s3v4"

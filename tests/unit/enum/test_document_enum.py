@@ -14,7 +14,7 @@ class TestDocumentEnums:
         assert len(DocumentAnalysisStatus) == 9
 
     def test_document_error_reason_member_count(self):
-        assert len(DocumentErrorReason) == 8
+        assert len(DocumentErrorReason) == 12
 
     def test_all_enums_are_str(self):
         """StrEnum values must be usable as plain strings."""

@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+from app.documents.validation.protection import protected_changes
 from app.enum.crm import CarStatus, ImageEntityType
 from app.errors.car import (
     AssociateNotFoundException,
@@ -14,9 +15,8 @@ from app.errors.car import (
     CarPlateAlreadyExistsException,
     CarStatusNotAssignableException,
     CarVinAlreadyExistsException,
-    InsuranceProviderNotFoundException,
-    PolicyExpirationDateInPastException,
 )
+from app.errors.document_analysis import FieldRequiresOwnerException
 from app.models.car import Car
 from app.repositories.car import CarRepository
 from app.schemas.car import (
@@ -29,10 +29,11 @@ from app.schemas.car import (
     CarTireSchema,
     CarUpdateSchema,
     DocumentDetailSchema,
-    InsuranceDetailSchema,
     PaginationSchema,
 )
 from app.schemas.user import ActionSuccess
+from app.services.car_insurance_policy import to_policy_schema
+from app.services.uploads import verify_new_images
 from app.storage import r2
 from app.utils.dates import compute_expiry_status
 from app.utils.logging_config import logger
@@ -95,15 +96,6 @@ class CarService:
                 telephones=a.telephones,
             )
 
-        ins = car.insurance_provider
-        insurance = InsuranceDetailSchema(
-            id=ins.id,
-            name=ins.name,
-            policy_number=car.policy_number,
-            policy_expiration_date=car.policy_expiration_date,
-            policy_type=car.policy_type,
-        )
-
         return CarDetailResponseSchema(
             id=car.id,
             make=car.make,
@@ -143,7 +135,7 @@ class CarService:
             archived_at=car.archived_at,
             created_at=car.created_at,
             updated_at=car.updated_at,
-            insurance=insurance,
+            policies=[to_policy_schema(policy) for policy in car.insurance_policies],
             associate=associate,
             documents=documents,
             assigned_driver=assigned_driver,
@@ -186,13 +178,6 @@ class CarService:
         if self.repository.get_by_plate(data.plate):
             raise CarPlateAlreadyExistsException(data.plate)
 
-        now_utc = datetime.now(UTC)
-        if data.policy_expiration_date <= now_utc:
-            raise PolicyExpirationDateInPastException
-
-        if not self.repository.get_insurance_by_id(data.insurance_provider_id):
-            raise InsuranceProviderNotFoundException(data.insurance_provider_id)
-
         associate = None
         if data.associate_id is not None:
             associate = self.repository.get_associate_by_id(data.associate_id)
@@ -231,17 +216,25 @@ class CarService:
             financing_contract_number=None if data.is_financed_liquidated else data.financing_contract_number,
             features=data.features,
             details=data.details,
-            insurance_provider_id=data.insurance_provider_id,
-            policy_number=data.policy_number,
-            policy_expiration_date=data.policy_expiration_date,
-            policy_type=data.policy_type,
         )
 
         return self.repository.create_car(car, associate)
 
-    def update_car(self, car_id: str, data: CarUpdateSchema) -> Car:
-        """Update a car partially (status excluded), re-validating uniqueness, dates and foreign keys."""
+    def update_car(self, car_id: str, data: CarUpdateSchema, user_role: str) -> Car:
+        """Update a car partially (status excluded), re-validating uniqueness, dates and foreign keys.
+
+        Only an owner can change a document-sourced field (`field_requires_owner`).
+        """
         car = self._get_active_car(car_id)
+
+        # exclude_unset keeps explicit nulls, which clear the nullable fields (the schema rejects the rest).
+        changes = data.model_dump(exclude_unset=True, exclude={"associate_id"})
+        if changes.get("is_financed_liquidated", car.is_financed_liquidated):
+            changes["financing_contract_number"] = None
+
+        locked, changes = protected_changes(user_role, "car", changes, car)
+        if locked:
+            raise FieldRequiresOwnerException(locked)
 
         if data.vin is not None and self.repository.get_by_vin(data.vin, exclude_id=car.id):
             raise CarVinAlreadyExistsException(data.vin)
@@ -249,20 +242,11 @@ class CarService:
         if data.plate is not None and self.repository.get_by_plate(data.plate, exclude_id=car.id):
             raise CarPlateAlreadyExistsException(data.plate)
 
-        if data.policy_expiration_date is not None and data.policy_expiration_date <= datetime.now(UTC):
-            raise PolicyExpirationDateInPastException
-
-        if data.insurance_provider_id is not None and not self.repository.get_insurance_by_id(data.insurance_provider_id):
-            raise InsuranceProviderNotFoundException(data.insurance_provider_id)
-
         associate = None
         if data.associate_id is not None:
             associate = self.repository.get_associate_by_id(data.associate_id)
             if not associate:
                 raise AssociateNotFoundException(data.associate_id)
-
-        # exclude_unset keeps explicit nulls, which clear the nullable fields (the schema rejects the rest).
-        changes = data.model_dump(exclude_unset=True, exclude={"associate_id"})
 
         # Validate the financing fields against the resulting state, not only the ones sent.
         resulting = {f: changes.get(f, getattr(car, f)) for f in _FINANCING_FIELDS}
@@ -271,8 +255,8 @@ class CarService:
             if missing:
                 raise CarFinancingDataRequiredException(missing)
 
-        if resulting["is_financed_liquidated"]:
-            changes["financing_contract_number"] = None
+        verify_new_images([changes.get("agency_image")], [car.agency_image], ImageEntityType.CAR_AGENCY_IMAGE, car.id)
+        verify_new_images(changes.get("photos") or [], car.photos or [], ImageEntityType.CAR_PHOTO, car.id)
 
         for field, value in changes.items():
             setattr(car, field, value)

@@ -22,6 +22,17 @@ from app.services.driver import DriverService
 
 router = APIRouter(prefix="/management/drivers", tags=["Drivers"])
 
+_IMAGE_ERRORS = {
+    400: {
+        "description": (
+            "Besides the field validations, a new image URL (`photo`) is rejected with a stable `code`: "
+            "`invalid_upload_reference` (not issued for this driver), `uploaded_file_missing`, `empty_file`, "
+            "`file_too_large` or `uploaded_file_mismatch`; an invalid stored image is deleted."
+        ),
+    },
+    503: {"description": "`storage_unavailable`: the file storage could not be reached to check the file; retry later."},
+}
+
 
 @router.get(
     "",
@@ -139,15 +150,35 @@ def unarchive_driver(
     "/{driver_id}",
     response_model=DriverResponseSchema,
     status_code=status.HTTP_200_OK,
+    responses={
+        **_IMAGE_ERRORS,
+        403: {
+            "description": (
+                "`field_requires_owner`: a non-owner changed a document-sourced field (name, surnames or CURP, "
+                "`identificationNumber`); the detail lists the fields, never the values."
+            ),
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": "Only an owner can change these document-sourced fields: name, surnames",
+                        "code": "field_requires_owner",
+                    },
+                },
+            },
+        },
+    },
 )
 def update_driver(
     driver_id: str = Path(..., description="Driver id"),
     body: DriverPatchSchema = Body(..., description="Fields to update"),
     service: DriverService = Depends(ServiceFactory.driver_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+    user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
 ) -> DriverResponseSchema:
-    """Update a driver's fields partially (excluding status)."""
-    return service.update_driver(driver_id, body)
+    """Update a driver's fields partially (excluding status).
+
+    Only an owner can change the name, surnames or CURP; an administrator sending the stored value is accepted.
+    """
+    return service.update_driver(driver_id, body, user_role=user.role)
 
 
 @router.delete(

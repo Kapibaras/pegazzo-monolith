@@ -17,6 +17,7 @@ DOC_TYPES_DIR = Path(__file__).resolve().parent / "doc_types"
 _REGISTRY: dict[str, dict[str, Any]] = {}
 
 DEFAULT_MAX_FILES = 1
+DEFAULT_MAX_PAGES = 10
 
 _REGISTRATION_CANDIDATES = (
     "circulation_card",
@@ -84,3 +85,9 @@ def get_max_files(doc_type: str) -> int:
     """Return how many files one upload of *doc_type* may contain (e.g. INE front and back = 2)."""
     spec = _REGISTRY.get(doc_type) or {}
     return int(spec.get("max_files", DEFAULT_MAX_FILES))
+
+
+def get_max_pages(doc_type: str) -> int:
+    """Return the most pages a PDF of *doc_type* may have to be analyzed."""
+    spec = _REGISTRY.get(doc_type) or {}
+    return int(spec.get("max_pages", DEFAULT_MAX_PAGES))

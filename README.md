@@ -183,14 +183,53 @@ Document analysis calls Gemini **synchronously inside the API request** (no Cele
 | `GOOGLE_API_KEY` | Google AI Studio API key for Gemini | — (required outside `LOCAL`) | **Yes** | Local `.env` · Dokploy dev/staging/prod → **API service** |
 | `GEMINI_MODEL` | Gemini model used for extraction | `gemini-3.8-flash` | No | Local `.env` · Dokploy → API service |
 | `GEMINI_THINKING_LEVEL` | Thinking level sent on every extraction call (`low`, `medium`, `high`) | `low` | No | Local `.env` · Dokploy → API service |
-| `GEMINI_TIMEOUT_SECONDS` | Timeout for a single provider call | `20` | No | Local `.env` · Dokploy → API service |
-| `AI_MAX_DOCUMENT_BYTES` | Max size of each file sent to analysis; same as the frontend upload limit (provisional, final value in PGZ-187) | `15728640` (15 MB) | No | Local `.env` · Dokploy → API service |
-| `AI_RETRY_BUDGET_SECONDS` | Total retry budget within one request (must be `>= GEMINI_TIMEOUT_SECONDS`) | `20` | No | Local `.env` · Dokploy → API service |
+| `GEMINI_TIMEOUT_SECONDS` | Timeout for a single provider call (at least 10: the provider rejects shorter deadlines) | `30` | No | Local `.env` · Dokploy → API service |
+| `AI_RETRY_BUDGET_SECONDS` | Total time for every attempt of one analysis, waits included (must be `>= GEMINI_TIMEOUT_SECONDS`) | `55` | No | Local `.env` · Dokploy → API service |
+| `AI_MAX_CONCURRENT_CALLS` | Provider calls running at the same time per process; waiting for a slot counts toward the budget | `4` | No | Local `.env` · Dokploy → API service |
+| `AI_MAX_ANALYSIS_RUNS` | Runs of one analysis before `409 analysis_attempts_exceeded` | `3` | No | Local `.env` · Dokploy → API service |
 
 > [!IMPORTANT]
 > `GOOGLE_API_KEY` lives **only on the backend API service**. Do not add it to the Celery worker or beat, never log it, and never return it in `/health` or error responses.
 
-Timeout chain that must hold: `GEMINI_TIMEOUT_SECONDS` <= `AI_RETRY_BUDGET_SECONDS` < proxy timeout (Traefik/Dokploy, manual check).
+`AI_RETRY_BUDGET_SECONDS` must stay below the stale claim time (`AnalysisConfig.CLAIM_STALE_SECONDS`, 120 s), so a slow run is never taken over by another request; the API refuses to boot otherwise. The claim time is restarted right before the provider call, so slow storage reads (retries, two files) do not count.
+
+Timeout chain that must hold: `GEMINI_TIMEOUT_SECONDS` <= `AI_RETRY_BUDGET_SECONDS` < proxy timeout (Traefik/Dokploy and the dashboard server route, manual check in PGZ-167). With the defaults the worst case of one request is about 57 s; staging and production set these variables explicitly, so new defaults apply only after the Dokploy values change.
+
+---
+
+## 📏 Upload size limits
+
+Files are uploaded by the browser directly to R2 with a presigned PUT; the API never receives the bytes. The limits are enforced on the server in two places: before signing (declared size) and when the upload is confirmed (stored object, read with `HEAD`).
+
+| Variable | Purpose | Default | Where it is configured |
+|---|---|---|---|
+| `UPLOAD_MAX_DOCUMENT_BYTES` | Max size of a document (`pdf`, `jpeg`, `png`, `webp`): document uploads, analysis uploads and the extraction service | `15728640` (15 MB) | Local `.env` · Dokploy → API service |
+| `UPLOAD_MAX_IMAGE_BYTES` | Max size of an image (`jpeg`, `png`, `webp`) | `10485760` (10 MB) | Local `.env` · Dokploy → API service |
+
+Both must be whole numbers of bytes `> 0`. A value that is not an integer (for example `15MB`) stops the API and the worker on import with an error naming the variable; a value `<= 0` stops the API at startup. **Transition:** while `UPLOAD_MAX_DOCUMENT_BYTES` is not set, the API reads the former `AI_MAX_DOCUMENT_BYTES` and logs a warning at startup, so deploying does not change the effective limit. Rename the variable in Dokploy and remove the old one.
+
+### Before signing
+
+`POST /pegazzo/management/documents/upload-url`, `POST /pegazzo/management/images/upload-url` and `POST /pegazzo/management/documents/analysis/upload-url` require the exact `size` in bytes of each file (`422` when missing) and answer:
+
+- `400 empty_file` for zero bytes;
+- `400 file_too_large` over the limit, with the limit in `max_bytes`: `{ "detail": "...", "code": "file_too_large", "max_bytes": 15728640 }`.
+
+The presigned PUT signs `Content-Type` and `Content-Length`, so the client must send exactly the declared size and type.
+
+**Cloudflare R2 does not support presigned POST** (HTML form uploads with an S3 POST policy), so the `content-length-range` condition is not available: "`POST` (multipart form uploads via HTML forms) is not currently supported" ([R2 presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)). The signed `Content-Length` of the PUT is the enforcement, and the check on confirmation is the second line.
+
+### On confirmation
+
+`POST /pegazzo/management/documents`, the image endpoints (`/images/cars/{id}/agency-image`, `/images/cars/{id}/photos`, `/images/drivers/{id}/photo`) and the image fields of `PATCH /management/cars/{id}` (`agencyImage`, `photos`) and `PATCH /management/drivers/{id}` (`photo`) check every file the entity does not reference yet (`app/services/uploads.py`):
+
+1. The key or URL must be the one issued by the upload URL for **that entity**: `{entity_type}/{entity_id}/{uuid}.{ext}`, and images must be under our public bucket URL (`R2_PUBLIC_URL`). Anything else (another entity, a `tmp/analysis/` key, an external URL) → `400 invalid_upload_reference`.
+2. A document key already used by another document → `409 document_key_in_use`. The unique constraint `uq_document_url` gives the same answer when two confirmations of one key race.
+3. The object must exist (`400 uploaded_file_missing`), be non-empty (`empty_file`), within the limit (`file_too_large`) and have an allowed content type matching the extension of its key (`uploaded_file_mismatch`). On any of these the object is **deleted** before answering `400`. If the storage cannot be reached for this check → `503 storage_unavailable` (nothing is deleted or stored).
+
+URLs the entity already has **in the same slot** are not checked again (for example images copied from another car); an image moved to another slot (agency image ↔ photos) is checked like a new one. On `PATCH` car and driver the check runs after the other validations, so a request rejected for another reason never touches the bucket. Existing objects are not checked retroactively.
+
+The promotion of an analysis (`promote_analyses`) compares the stored size and content type with the values declared at upload for every promoted file (analyzed, evidence-only and manual entry) → `400 uploaded_file_mismatch`; the temporary file is left to the 24 h cleanup, as for the other promotion errors.
 
 ---
 
@@ -201,11 +240,12 @@ Registration documents are uploaded and analyzed **before** the car, driver or a
 ### Lifecycle of an analysis (`document_analysis`)
 
 ```
-uploaded ──analysis (PGZ-124)──> analyzed | rejected | failed ──section saved──> consumed
-uploaded ──section saved (evidence-only types, e.g. plates)──────────────────> consumed
+uploaded ──analysis (PGZ-124)──> analyzing ──> analyzed | rejected | failed ──section saved──> consumed
+failed ──analysis again (up to AI_MAX_ANALYSIS_RUNS runs)──> analyzing
+uploaded ──section saved (evidence-only types, e.g. plates)──────────────────────────────> consumed
 ```
 
-1. `POST /pegazzo/management/documents/analysis/upload-url` (`OWNER`, `ADMIN`) validates the declared type, the number of files, the content types and the sizes (max 15 MB, `DocumentConfig.MAX_FILE_BYTES`), creates the row with `status = uploaded` and returns one presigned PUT per file (`Content-Type` and `Content-Length` are signed, URLs expire after 1 hour).
+1. `POST /pegazzo/management/documents/analysis/upload-url` (`OWNER`, `ADMIN`) validates the declared type, the number of files, the content types and the sizes (`UPLOAD_MAX_DOCUMENT_BYTES`, see [Upload size limits](#-upload-size-limits)), creates the row with `status = uploaded` and returns one presigned PUT per file (`Content-Type` and `Content-Length` are signed, URLs expire after 1 hour).
 2. The browser PUTs the files directly to R2; the analysis endpoint (PGZ-124) fills the result columns and stores the `etag` of each file it read (`download_document`) in its `files` entry. The promotion only copies that exact version (`CopySourceIfMatch`); a file uploaded again after the analysis is rejected with `analysis_file_changed`.
 3. A section endpoint calls `promote_analyses`: the files are copied to their final keys, one `Document` is created per file (linked by `document.analysis_id`) and the analysis becomes `consumed`.
 4. Not consumed analyses older than **24 h** are deleted with their temporary files by the hourly beat task `cleanup-expired-analyses`. The R2 lifecycle rule (`private/tmp/` expires after 1 day) is the safety net.
@@ -223,7 +263,7 @@ An `analysis_id` is only usable by the user who created it; another user gets `4
 
 ### Error codes
 
-Errors keep the `{ "detail": "..." }` shape and add a stable `code` the frontend can rely on: `document_type_not_allowed`, `too_many_files`, `unsupported_content_type`, `empty_file`, `file_too_large`, `analysis_not_found`, `analysis_consumed`, `analysis_not_analyzed`, `analysis_file_missing`, `analysis_file_changed`, `analysis_duplicated`, `manual_entry_requires_owner`, `manual_entry_not_allowed`.
+Errors keep the `{ "detail": "..." }` shape and add a stable `code` the frontend can rely on: `document_type_not_allowed`, `too_many_files`, `unsupported_content_type`, `empty_file`, `file_too_large`, `analysis_not_found`, `analysis_consumed`, `analysis_not_analyzed`, `analysis_file_missing`, `analysis_file_changed`, `analysis_duplicated`, `manual_entry_requires_owner`, `manual_entry_not_allowed`, `uploaded_file_mismatch`. The analysis endpoint adds the codes listed in its section below.
 
 ### Calling the promotion from a section endpoint
 
@@ -254,7 +294,90 @@ except Exception:
 finalize_promotion(result)  # best effort: deletes the temporary files
 ```
 
-Rules enforced by the promotion: analyzable types need `status = analyzed`; evidence-only types are promoted from `uploaded`; manual entry (`manual_analysis_ids`) requires `OWNER` and an analysis that is `failed`, or `rejected` for any reason except `wrong_document`. Analyzed documents are saved as `valid` and verified by the caller; manual and evidence-only ones as `not_analyzed` (manual ones verified by the owner).
+Rules enforced by the promotion: analyzable types need `status = analyzed`; evidence-only types are promoted from `uploaded`; manual entry (`manual_analysis_ids`) requires `OWNER` and an analysis that is `failed`, or `rejected` for any reason except `wrong_document` and `cross_check_conflict`. Analyzed documents are saved as `valid` and verified by the caller; manual and evidence-only ones as `not_analyzed` (manual ones verified by the owner).
+
+---
+
+## 📨 Document analysis endpoint (PGZ-124)
+
+`POST /pegazzo/management/documents/analysis` (`OWNER`, `ADMIN`; `EMPLOYEE` → `403`) analyzes an uploaded document **within the request** and returns the data that pre-fills the registration form.
+
+```json
+{ "analysis_id": "b7c1...", "declared_type": "ine", "entity_type": "driver", "entity_id": null, "related_analysis_ids": [] }
+```
+
+- `entity_type` (required: `car`, `driver`, `associate`, `guarantor`) is the form the document fills; the same INE maps to different fields for a driver and for an associate. The declared type must be allowed for it in the registry (`allowed_entity_types`).
+- `entity_id` (optional): an existing entity whose saved data is cross-checked (later sections). Unknown → `404 entity_not_found`.
+- `related_analysis_ids` (optional, at most 10): other analyses of the same registration, created by the caller and `analyzed`; their stored level-1 results are the level-2 `siblings`. Unknown, foreign, consumed, rejected or not analyzed ids are ignored (logged). For two analyses of the same type the most recent wins.
+
+### Pipeline
+
+1. Preconditions: the analysis exists and belongs to the caller, the declared type matches the upload and has extraction fields, the type is allowed for `entity_type`, and every file is in the temporary area with its declared content type and size (`head_document`).
+2. State: `analyzed` / `rejected` → the stored response (same status and body) without calling the provider; `consumed` → `409`; `analyzing` → `409 analysis_in_progress` (a claim older than 2 min is stale and claimed again); `failed` after `AI_MAX_ANALYSIS_RUNS` runs → `409 analysis_attempts_exceeded`. A stale `analyzing` claim with no runs left (the process died on the last run) answers the same and counts as `failed`, so an owner can still type the data.
+   A stored `analyzed` result, or a `cross_check_conflict` rejection, is **validated again without the provider** when its context changes: the `entity_type` and `entity_id`, the related analyses that were **used** (a related analysis still running, rejected or of another user is ignored, and counts once it becomes usable) and the values of the entity that the cross-checks of the type compare (so corrected entity data clears a `cross_check_conflict`). The context is stored in `result.context`; every other rejection is about the document itself and stays final.
+3. Claim: an atomic conditional update, only while the status is still the one read (so a claim given back restores exactly it), sets `analyzing`, `analysis_started_at` and `attempts + 1` and **commits**, so no lock is held during the provider call and two requests never pay twice. It only claims while `attempts < AI_MAX_ANALYSIS_RUNS`; a CHECK constraint keeps `analysis_started_at` set while `analyzing`.
+4. Download (`download_document`): the `etag` of each read is stored in `files[i].etag` (the promotion copies only that version).
+5. Quality gate (`QualityGate`, pass-through until PGZ-165): its first reason rejects the file (`422`).
+6. Extraction with `extract_with_retries`. The endpoint is `async`: steps 1–5 and 7–8 run in worker threads, the database connection goes back to the pool before the provider call, and the extraction is awaited on the event loop.
+7. Level 1 + level 2 validation with the context; the insurer catalog comes from the insurance table.
+8. Persist and respond. The outcome is stored only while this request still owns the claim (same `analysis_started_at`); otherwise the newer state is returned. An unexpected error gives the claim back: before the provider was called, the previous status (`uploaded` or `failed`) with the run refunded; after a provider call (or an error inside the extraction), `failed` with the run charged, so a repeated internal error can never pay the provider without limit. `manual_entry_allowed` is computed for the caller on every response, never stored.
+
+### Retries and budget
+
+The files are prepared (PDF pages selected) once per run. Each attempt waits at most `min(GEMINI_TIMEOUT_SECONDS, remaining budget)`; no attempt starts with less than 10 s left (the provider minimum deadline); at most 3 attempts; waits of 1 s and 2 s, or the provider `retry_after` when it fits. Only transient errors (including malformed output and a finish reason `OTHER` without output) are retried.
+
+A run is charged (`attempts`) only when the provider was really called and the failure was not ours: a run that never reached the provider (storage, database, no free slot) or that failed for `quota_or_billing` / `configuration` gives its run back; the analysis stays `failed`, so an owner can still type the data.
+
+**Circuit breaker** (`app/documents/extraction/breaker.py`): a `quota_or_billing` or `configuration` failure opens a breaker in Redis (`CELERY_BROKER_URL`, key `pegazzo:ai_provider:breaker`) for `ExtractionConfig.BREAKER_OPEN_SECONDS` (300 s). While it is open every process answers `503 ai_service_unavailable` without calling the provider and without charging a run; when the key expires the next call tries the provider again. If Redis cannot be reached the breaker stays closed (calls go on).
+
+| Case | Wait for the user |
+|---|---|
+| First attempt succeeds | ~12 s |
+| Fast `503`, then success | ~14 s |
+| Slow `504` (~30 s), then success | ~43 s |
+| Two slow `504`s → `503` | ~57 s (worst case) |
+
+### Responses
+
+| Status | When | Body |
+|---|---|---|
+| `200` | Acceptable document | `analysis_id`, `declared_type`, `detected_type`, `fields`, `prefill`, `warnings` (each with `form_fields`), `expiry_date` |
+| `422` | Not acceptable (no prefill) | `detail`, `code: analysis_rejected`, `reason`, `fields`, `manual_entry_allowed` |
+| `503` | Could not be completed (the same id can be retried until its runs are spent) | `detail`, `code`, `manual_entry_allowed` |
+| `409` | `analysis_consumed`, `analysis_in_progress`, `analysis_attempts_exceeded` (+ `manual_entry_allowed`) | `detail`, `code` |
+| `500` | Unexpected error (the claim is given back; the run is charged when the provider was already called) | `detail` |
+| `400` | `declared_type_mismatch`, `document_type_not_analyzable`, `document_type_not_allowed`, `analysis_file_missing`, `analysis_file_invalid` | `detail`, `code` |
+| `404` | `analysis_not_found`, `entity_not_found` | `detail`, `code` |
+
+`manual_entry_allowed` is `true` only for an `OWNER` and never when the reason is `wrong_document` or `cross_check_conflict` (the data saved first wins).
+
+| Provider failure class | Analysis | Response | Ops |
+|---|---|---|---|
+| `transient` | `failed` | `503 provider_unavailable` | info |
+| `quota_or_billing` | `failed` | `503 ai_service_unavailable` | error log with `alert: ai_provider_quota_or_billing` |
+| `configuration` | `failed` | `503 ai_service_unavailable` | error log with `alert: ai_provider_configuration` |
+| `circuit_open` | `failed` | `503 ai_service_unavailable` | breaker opened by one of the two above (no provider call) |
+| `output_limit` | `failed` | `503 extraction_failed` | error log with `alert: ai_provider_output_limit` |
+| `input` | `rejected` | `422 unreadable` | info |
+| `content_blocked` | `rejected` | `422 document_not_processable` | warning log with the block reason |
+
+Level-2 rejections (`wrong_document`, `missing_key_fields`, `validation_failed`, `cross_check_conflict`) and quality reasons (`low_resolution`, `blurry`, `too_dark`, `too_bright`) are `422` too.
+
+### Persistence
+
+`status`, `reason`, `detected_type`, `extracted_fields` (level-2 `fields`), `prefill` (form prefill plus `expiry_date`; `null` for a rejected document), `model_version`, `analyzed_at`, `analysis_started_at`, `attempts` (runs) and `result` (the response body without `manual_entry_allowed`, `unreadable_fields`, `expiry_source`, the level-1 `to_dict()` and the `context` it was validated for). Raw model output and file contents are never stored.
+
+Cost: `input_tokens`, `output_tokens` and `estimated_cost` are the **total of every provider call of every run** (each call is billed); `duration_ms` and `model_version` are the last run's. `provider_calls` keeps one entry per call: `run`, `attempt`, `at`, `duration_ms`, `outcome` (`ok`, `transient`, `timeout`, `connection`, `malformed_output`, `quota_or_billing`, `configuration`, `content_blocked`, `output_limit`, `input`), `http_status`, `provider_status`, `provider_reason`, tokens and `estimated_cost` (`null` when no response came back: timeout or connection) and `model_version`. `document` has no cost columns: the totals stay in `document_analysis`, which is kept once consumed and linked by `document.analysis_id`.
+
+### Logging
+
+One line per request, `document_analysis {json}`: analysis id, declared and entity type, duration per step (`preconditions`, `download`, `quality`, `extraction`, `validation`, `persist`), attempts, outcome and status code; on provider errors also `error_class`, `provider_code`, `provider_status`, `provider_reason` and `alert`. Never extracted values, file contents, URLs or the key.
+
+### Frontend flow
+
+1. `POST .../analysis/upload-url` → PUT each file to its URL.
+2. `POST .../analysis` with the `analysis_id`, the slot type and the form's `entity_type` (and the ids already analyzed in the same registration). Abort after about 65 s; on `409 analysis_in_progress` wait a few seconds and call again with the same id; on `422` / `503` show the reason and, if `manual_entry_allowed`, the manual entry (on `503` also "retry" with the same id). On `200`, show each warning on its `form_fields` inputs.
+3. Save the section with `analysis_ids` (or `manual_analysis_ids` for an owner's manual entry); the section promotes the analyses.
 
 ---
 
@@ -279,28 +402,34 @@ result.input_tokens, result.output_tokens, result.estimated_cost, result.duratio
 - Files are always sent **inline as bytes** (`Part.from_bytes`), never through the Files API (it keeps a copy at Google) and never as URLs. The quality gate (PGZ-165) returns normalized bytes, and PDFs are split before sending anyway.
 - Structured output: a response schema per type (every field a nullable string) plus `detected_type` (any `DocumentType` value or `unknown`), `issuing_state` and `expiry_source` (`printed` / `rule` / `none`). The prompt treats the declared type as a hint and tells the model never to invent dates.
 - Empty fields: a `None` value listed in `unreadable_fields` is printed but not legible (an extraction error); a `None` value not listed is not printed on the document (fine). The model cannot flag what it cannot see at all (a cut-off half), so validation (PGZ-170) must also treat an empty `expected_fields` entry as an error.
-- Errors (`errors.py`): `503`, `429`, other `5xx`, timeouts, connection errors and invalid provider responses (a body that is not valid JSON or has an unexpected shape) → `ProviderUnavailableError` (retryable; the endpoint retries within `AI_RETRY_BUDGET_SECONDS`). Other `4xx`, requests the SDK cannot build, blocked or truncated responses, model output that is not valid JSON and unreadable PDFs → `ExtractionError` (not retryable). **The service never sleeps or retries**; the SDK runs with its default "never retry" policy.
-- Call log: one line per provider call, `document_extraction_call {json}` with analysis id, declared and detected type, files, pages sent, model, attempt, duration, tokens, estimated cost and outcome. It never contains extracted values, file contents, URLs or the key.
+- Errors (`errors.py`, `classifier.py`): every provider error is classified from its HTTP code **and** its body (`ErrorInfo.reason`, `QuotaFailure` quota id, `RetryInfo.retryDelay`, the message of a `400 INVALID_ARGUMENT`) and from the response (`promptFeedback.blockReason`, `finishReason`). Transient failures (`408`, per-minute `429`, `5xx`, any other unrecognized `4xx` such as `409 ABORTED` or `499 CANCELLED`, timeouts, connection errors, malformed or empty output) raise `ProviderUnavailableError` with `retry_after`; a `400` that is not a known input error, `401`, `403` and `404` are `configuration` (the request is the same for every document except the file, and the API reports a wrong key, model or setting that way); the rest raise `ExtractionError` with its `error_class` (`quota_or_billing`, `configuration`, `input`, `content_blocked`, `output_limit`). **The extractor never sleeps or retries** (the SDK runs with its default "never retry" policy); `extract_with_retries` (`retry.py`) does. The classifier tests replay real responses captured from the API and the PoC, plus documented synthetic ones (`tests/fixtures/gemini_errors/`, each with its `source`).
+- Facts captured from the API (2026-12-06): an invalid key is `400 INVALID_ARGUMENT` with `ErrorInfo.reason = API_KEY_INVALID` (not `401`); a deadline under 10 s is rejected (`400`); a daily free-tier quota `429` carries a short `retryDelay` (8 s), so quotas are told apart by the quota id (`...PerDay...` vs `...PerMinute...`), never by the delay; corrupt files and unsupported MIME types are `400 INVALID_ARGUMENT` without details.
+- Call log: one line per provider call, `document_extraction_call {json}` with analysis id, declared and detected type, files, pages sent, model, attempt, duration, tokens, estimated cost, outcome and, on errors, `error_class`, `provider_status` and `provider_reason`. It never contains extracted values, file contents, URLs or the key.
 - Cost: `ExtractionConfig.GEMINI_PRICES` (USD per 1M tokens, output includes thinking tokens). Confirm them against Google's price list.
-- Size limits: each file up to `AI_MAX_DOCUMENT_BYTES` (empty files are rejected), and the sum after the page split up to `ExtractionConfig.INLINE_REQUEST_MAX_BYTES` (50 MB) → `InputTooLargeError`.
+- Size limits: each file up to `UPLOAD_MAX_DOCUMENT_BYTES` (empty files are rejected), each PDF up to the page limit of its type, and the sum after the page split up to `ExtractionConfig.INLINE_REQUEST_MAX_BYTES` (50 MB) → `InputTooLargeError`.
 
 ### Page strategy
 
 Set per type with `default_pages` in its JSON definition: `"all"` or `{"first": n, "last": m}`. Images always count as one page. PDFs are split with `pypdf`; a PDF that keeps every page is sent unchanged. There is no page-count limit on uploads, only the size limit.
 
-| Type | Pages sent |
-|---|---|
-| `amortization_table` | first page |
-| `credit_contract` | first 2 + last |
-| `insurance_policy` | first 2 |
-| `ine`, `circulation_card` | all |
-| any other type | first 3 (`ExtractionConfig.DEFAULT_PAGES`) |
+Before splitting, a PDF with more pages than `max_pages` of its type (default `10`, `DEFAULT_MAX_PAGES`) is rejected with `InputTooLargeError`. The count is read from the PDF's page tree first (cheap), so a hostile file with thousands of nearly empty pages, which stays far below the size limit, is rejected without walking its pages; the real count is checked again after reading.
+
+| Type | Pages sent | Max pages |
+|---|---|---|
+| `amortization_table` | first page | 60 |
+| `credit_contract` | first 2 + last | 60 |
+| `insurance_policy` | first 2 | 30 |
+| `invoice` | first 3 | 10 |
+| `ine`, `circulation_card` | all | 5 |
+| `driver_license`, `invoice_letter`, `tax_status_certificate`, `proof_of_address` | first 3 (`ExtractionConfig.DEFAULT_PAGES`) | 5 |
+
+Measured with `pypdf` 7.2.0 (which already caps decompression at 75 MB and the size of arrays it parses): a 1 MB compression bomb that inflates to 1 GB is split in 0.06 s because the split does not decompress page content; a 2.4 MB PDF with 20,000 blank pages took 1.9 s to read and split before the limit, and its page count is read in about 0.15 s.
 
 ### Adding a new document type
 
 1. Add the value to `DocumentType` (`app/enum/document.py`). The column is a `String(40)`, so no migration is needed.
 2. Create `app/documents/doc_types/<type>.json`; the registry loads it at import time and fails if the name is not a `DocumentType`:
-   - `name`, `label_es`, `allowed_entity_types`, `has_expiry`, `ai_analyzable` (and `max_files` if it has several parts).
+   - `name`, `label_es`, `allowed_entity_types`, `has_expiry`, `ai_analyzable` (and `max_files` if it has several parts, `max_pages` for analyzable types).
    - For extraction: `document_label` (English description for the prompt), `expected_doc_type` (words of the printed title), `expiry_field` (field holding the expiry, or `null`), `default_pages` (optional), `fields` (name → generic description), `expected_fields` / `optional_fields`, `validation` (see [Document validation, level 1](#-document-validation-level-1)), `form_mapping` (see [level 2](#-document-validation-level-2)), `acceptance` and `extra_instructions` (type-specific hints, kept generic).
 3. If it can be uploaded in a registration flow, add it to `_REGISTRATION_CANDIDATES` in `app/documents/registry.py`.
 4. Add it to the tests of `tests/unit/documents/` (registry, prompt, page strategy).
@@ -346,6 +475,36 @@ One row per position (`FL`, `FR`, `RL`, `RR`, unique per car) with `brand`, `mil
 - `notes`: read from `details.notes` and returned at the top level of the car responses.
 - `unit_value`, `public_vehicle_registry` and `alta_public_vehicle_registry` were removed; requests that still send them are accepted and the fields are ignored.
 
+### Insurance policies (`car_insurance_policy`)
+
+A car has up to two policies at the same time, of any origin (`InsurancePolicyConfig.MAX_PER_CAR`). A car without policies is valid; the completeness of the policies section belongs to the sectioned registration (PGZ-183).
+
+| Field | Notes |
+|---|---|
+| `insurance_provider_id` | Must exist |
+| `policy_number` | Up to 30 characters, not unique (cars of a fleet may share a policy) |
+| `origin` | `PLATFORM` (Plataforma, included by the platform) or `PARTICULAR` (Particular, contracted by the owner) |
+| `coverage_package` | Optional free text printed on the policy as "Paquete" (`AMPLIA`, `LIMITADA`…); same name as the extraction field `package` |
+| `start_date` | Optional, must be before `expiration_date` |
+| `expiration_date` | Cannot be in the past when it is sent |
+| `agent_name`, `agent_phone`, `agent_email` | Optional agent contact |
+
+Endpoints (`OWNER`, `ADMIN`):
+
+| Method | Path | Errors |
+|---|---|---|
+| `POST` | `/management/cars/{car_id}/policies` | `400 car_policy_limit_reached` when the car already has two |
+| `PATCH` | `/management/cars/{car_id}/policies/{policy_id}` | Only the fields sent are validated and changed; `coverage_package`, `start_date` and the agent fields accept `null` |
+| `DELETE` | `/management/cars/{car_id}/policies/{policy_id}` | |
+
+Every endpoint answers `404` for a car that does not exist or was deleted and for a policy of another car, `400` for an insurer that does not exist or an expiration in the past, and `400 policy_start_not_before_expiration`. The two-policy limit is counted under a lock on the car row, so two concurrent requests cannot add a third policy. The car detail returns `policies[]` (insurer, policy data, agent contact and `expiryStatus`) instead of the former `insurance` block, and the car create / update / list responses no longer have `insuranceProviderId`, `policyNumber`, `policyExpirationDate` and `policyType` (requests that still send them are accepted and the fields are ignored).
+
+Telephones (`agent_phone` and each insurer telephone, `Telephone` in `app/schemas/types.py`) accept digits, spaces, hyphens, parentheses and a leading `+`, up to 20 characters with at least 7 digits, stored trimmed. Emails are validated with `email-validator` and stored lower-cased.
+
+### Insurance providers (`insurance`)
+
+`name` is unique ignoring case (index `uq_insurance_name_lower`), `email` is optional and `telephones` is optional with each item validated. `carCount` is the number of distinct cars with at least one policy of the insurer, and deleting an insurer answers `400 insurance_in_use` while a policy uses it.
+
 ---
 
 ## ✅ Document validation, level 1
@@ -367,7 +526,7 @@ Every field of the type appears in the result:
 ```
 
 - `value` is the normalized value; `raw_value` is what the model read, only when it differs.
-- `check`: `pass`, `fail`, `corrected` (look-alike correction) or `unverified` (no rule applies, absent optional field, or a validity word).
+- `check`: `pass`, `fail`, `corrected` (look-alike correction) or `unverified` (no rule applies, a well-formed `person_name`, absent optional field, or a validity word).
 - A field in `unreadable_fields` is `fail` / `unreadable`. An absent key or expected field is `fail` / `missing`, even if the model did not flag it. Any other absent field is `unverified` / `not_present`. A not-applicable marker (`NA`, `N/A`, `N.A.`, `S/P`, `NO APLICA`, `SIN PLACAS`, `ABSENT_VALUES` in `engine.py`) counts as absent.
 - `reasons` are document level: `type_mismatch` when `detected_type` differs from the declared type, and the consistency failures.
 
@@ -377,12 +536,12 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 
 | Type | Key fields | Rules (field: validators) | Consistency |
 |---|---|---|---|
-| `circulation_card` | `plate`, `vin`, `engine_number`, `brand`, `model_line`, `year`, `owner_given_name`, `owner_surnames` | `rfc`: `rfc`<br>`plate`: `plate`<br>`vin`: `vin`<br>`year`: `year`<br>`issue_date`: `date`<br>`validity`: `date`<br>`registration_number`: `regex:\d{10}`<br>`card_number`: `regex:\d{10,11}` | `dates_in_order` (issue_date, validity) |
-| `ine` | `curp`, `given_name`, `first_surname`, `expiry_year` | `curp`: `curp`<br>`clave_elector`: `regex:[A-Z]{6}\d{8}[HM]\d{3}`<br>`date_of_birth`: `date`<br>`expiry_year`: `expiry_year`<br>`issue_year`: `year`<br>`gender`: `sex`<br>`postal_code`: `postal_code`<br>`id_number`: `regex:IDMEX\d{10}` | `curp_birth_date` (curp, date_of_birth)<br>`curp_sex` (curp, gender)<br>`elector_key_birth_date` (clave_elector, date_of_birth)<br>`elector_key_sex` (clave_elector, gender)<br>`dates_in_order` (issue_year, expiry_year) |
+| `circulation_card` | `plate`, `vin`, `engine_number`, `brand`, `model_line`, `year`, `owner_given_name`, `owner_surnames` | `rfc`: `rfc`<br>`curp`: `curp`<br>`plate`: `plate`<br>`vin`: `vin`<br>`year`: `year`<br>`issue_date`: `date`<br>`validity`: `date`<br>`registration_number`: `regex:\d{10}`<br>`card_number`: `regex:\d{10,11}` | `dates_in_order` (issue_date, validity) |
+| `ine` | `curp`, `given_name`, `first_surname`, `expiry_year` | `full_name`, `given_name`, `first_surname`, `second_surname`: `person_name`<br>`curp`: `curp`<br>`clave_elector`: `regex:[A-Z]{6}\d{8}[HM]\d{3}`<br>`date_of_birth`: `date`<br>`expiry_year`: `expiry_year`<br>`issue_year`: `year`<br>`gender`: `sex`<br>`postal_code`: `postal_code`<br>`id_number`: `regex:IDMEX\d{10}` | `curp_birth_date` (curp, date_of_birth)<br>`curp_sex` (curp, gender)<br>`elector_key_birth_date` (clave_elector, date_of_birth)<br>`elector_key_sex` (clave_elector, gender)<br>`dates_in_order` (issue_year, expiry_year)<br>`birth_before_issue_year` (date_of_birth, issue_year) |
 | `invoice` | `vin`, `invoice_number` | `folio_fiscal`: `regex:[0-9A-F]{32}`<br>`issue_date`: `date`<br>`issuer_rfc`: `rfc`<br>`customer_rfc`: `rfc`<br>`model_year`: `year`<br>`vin`: `vin`<br>`subtotal`: `amount`<br>`iva`: `amount`<br>`total`: `amount` | `amounts_sum` (subtotal, iva, total) |
 | `invoice_letter` | `contract_number`, `vin` | `vin`: `vin`<br>`letter_date`: `date`<br>`amount`: `amount`<br>`model_year`: `year` | - |
-| `insurance_policy` | `insurer`, `policy_number`, `coverage_start`, `coverage_end`, `vin` | `policy_number`: `non_empty`<br>`coverage_start`: `date`<br>`coverage_end`: `date`<br>`issue_date`: `date`<br>`rfc`: `rfc`<br>`postal_code`: `postal_code`<br>`model_year`: `year`<br>`vin`: `vin`<br>`net_premium`: `amount`<br>`policy_fee`: `amount`<br>`iva`: `amount`<br>`total_premium`: `amount` | `dates_in_order` (coverage_start, coverage_end) |
-| `tax_status_certificate` | `rfc`, `full_name` | `rfc`: `rfc`<br>`curp`: `curp`<br>`postal_code`: `postal_code`<br>`issue_date`: `date` | - |
+| `insurance_policy` | `insurer`, `policy_number`, `coverage_start`, `coverage_end`, `vin` | `insured_name`: `person_name`<br>`policy_number`: `non_empty`<br>`coverage_start`: `date`<br>`coverage_end`: `date`<br>`issue_date`: `date`<br>`rfc`: `rfc`<br>`postal_code`: `postal_code`<br>`model_year`: `year`<br>`vin`: `vin`<br>`net_premium`: `amount`<br>`policy_fee`: `amount`<br>`iva`: `amount`<br>`total_premium`: `amount` | `dates_in_order` (coverage_start, coverage_end) |
+| `tax_status_certificate` | `rfc`, `full_name` | `full_name`: `person_name`<br>`rfc`: `rfc`<br>`curp`: `curp`<br>`postal_code`: `postal_code`<br>`issue_date`: `date` | `rfc_curp` (rfc, curp) |
 | `credit_contract` | none yet | `quote_date`: `date`<br>`vehicle_year`: `year`<br>`vehicle_price`: `amount`<br>`down_payment`: `amount`<br>`amount_financed`: `amount`<br>`loan_term_months`: `regex:\d{1,3}`<br>`monthly_payment`: `amount` | - |
 
 `driver_license`, `proof_of_address` and `amortization_table` have no fields yet (PGZ-166); evidence-only types are not analyzed.
@@ -402,11 +561,12 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 | `amount` | decimal without `$`, `MXN`, `M.N.` or thousands separators |
 | `non_empty` | any non-blank value |
 | `sex` | `H`, `M` or `X` (also `HOMBRE` / `MUJER`) |
+| `person_name` | letters (accents, `Ñ`, `Ü`), spaces, `- . , &` and apostrophes (`'`, `’`, `‘`, `` ` ``, `´`); a digit or another symbol is `format`. A well-formed name stays `unverified` (the format does not prove it was read right). The punctuation of a legal entity name (`PEGAZZO, S.A. DE C.V.`) is accepted |
 | `regex:<pattern>` | the compact value (upper case, no spaces, hyphens or dots) matches the pattern |
 
 **Look-alike correction**: when a `curp` or `rfc` fails, or when a `vin` or `clabe` has a character its format does not allow (an `I`, `O` or `Q` in a VIN, a letter in a CLABE), every single-character swap of `1/I`, `0/O`, `5/S`, `8/B`, `2/Z` is tried, only where the format allows the other class (a digit position never gets a letter). The value is `corrected` only if exactly one candidate passes; otherwise the field keeps its failure.
 
-**Consistency checks**: `curp_birth_date`, `curp_sex`, `elector_key_birth_date`, `elector_key_sex`, `amounts_sum` (`subtotal + iva = total`, tolerance `AMOUNT_TOLERANCE` = 1.00) and `dates_in_order`. They run only when all their fields `pass` or are `corrected`. In level 2, a failing check that includes a key field rejects the document (`validation_failed`): a birth date or sex that contradicts the CURP of an INE, reversed coverage dates of a policy. A check without key fields can name a `distrust` field, the value without a check digit (`total` of `amounts_sum` in the invoice): when the check fails, that field becomes `fail` with the check reason, so it is neither prefilled nor cross-checked.
+**Consistency checks**: `curp_birth_date`, `curp_sex`, `elector_key_birth_date`, `elector_key_sex`, `amounts_sum` (`subtotal + iva = total`, tolerance `AMOUNT_TOLERANCE` = 1.00), `dates_in_order`, `birth_before_issue_year` (the birth year is before the four-digit issue year) and `rfc_curp` (a 13-character person RFC encodes the same `YYMMDD` as the CURP; a 12-character legal entity RFC and the generic `XAXX010101000` / `XEXX010101000` are not compared). They run only when all their fields `pass` or are `corrected`. In level 2, a failing check that includes a key field rejects the document (`validation_failed`): a birth date or sex that contradicts the CURP of an INE, reversed coverage dates of a policy. A check without key fields can name a `distrust` field, the value without a check digit (`total` of `amounts_sum` in the invoice): when the check fails, that field becomes `fail` with the check reason, so it is neither prefilled nor cross-checked.
 
 ### Reason codes
 
@@ -509,10 +669,12 @@ Declared in `validation.cross_checks`. A clear difference turns the field into `
 | `ine` | `full_name` | `name` | `driver_license.full_name`, entity `name` + `surnames` |
 | `tax_status_certificate` | `curp` | `code` | `ine.curp`, entity `curp` |
 | `tax_status_certificate` | `curp` | `curp_birth_date` | `ine.date_of_birth`, entity `birth_date` |
+| `tax_status_certificate` | `rfc` | `rfc_birth_date` | `ine.date_of_birth`, entity `birth_date` |
 
 - `code`: compact values. Fields of `ValidationConfig.LONG_FIELD_MIN_LENGTH` (10) or more characters are close with a matching ratio ≥ `LONG_FIELD_MIN_RATIO` (0.9); shorter fields are close with at most `SHORT_FIELD_MAX_DIFF` (1) edit, only if another key field of the document matches a reference exactly.
 - `name`: upper case, no accents or punctuation, any word order, `MA.` / `GPE.` / `FCO.` expanded; an initial (`J.`) matching a name is close; otherwise close with a ratio ≥ 0.9.
 - `curp_birth_date`: the birth date encoded in the CURP against an ISO date.
+- `rfc_birth_date`: the `YYMMDD` of a 13-character person RFC against an ISO date. A legal entity or generic RFC is `NOT_COMPARABLE`: that outcome is ignored.
 
 ### Expiry date
 
@@ -520,7 +682,9 @@ For `has_expiry` types, the normalized value of `expiry_field` (`YYYY-MM-DD`; an
 
 ### Warning codes
 
-Warnings are returned only for acceptable documents, and only when there is something to do in the form. Each warning has `code`, the extracted `field` and `form_fields`, the form fields it fills, so the frontend shows it on the right input. `ValidationWarningCode` (`app/enum/document.py`): `field_failed` (with the `reason`, only for fields that fill the form), `field_unverified` (a prefilled value without a rule, editable for `ADMIN`), `insurer_not_in_catalog`, `insurer_ambiguous`. The user-facing text is built by the frontend.
+Warnings are returned only for acceptable documents, and only when there is something to do in the form. Each warning has `code`, the extracted `field` and `form_fields`, the form fields it fills, so the frontend shows it on the right input. `ValidationWarningCode` (`app/enum/document.py`): `field_failed` (with the `reason`, only for fields that fill the form), `field_unverified` (a prefilled value no rule can verify, editable for `ADMIN`), `insurer_not_in_catalog`, `insurer_ambiguous`, `name_initials_mismatch` (see below). The user-facing text is built by the frontend.
+
+**Name initials** (`validation.name_initials`, INE only; `initials.py`): CURP positions 1, 3 and 4 against the initials of `first_surname`, `second_surname` and `given_name`. Particles (`DE`, `LA`, `DEL`, `MC`...) are skipped, `MARÍA` / `JOSÉ` give way to the next given name and `Ñ` counts as `X`. Position 2 (inner vowel, changed by the inconvenient-words rule) is not compared, nor position 3 without a second surname. The RENAPO rules have many exceptions, so a mismatch is only the `name_initials_mismatch` warning on `curp`: it never changes a field check nor the acceptance. It runs only when the CURP, first surname and given name have usable values.
 
 ---
 

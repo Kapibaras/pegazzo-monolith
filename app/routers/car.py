@@ -19,6 +19,17 @@ from app.services.car_folio import CarFolioService
 
 router = APIRouter(prefix="/management/cars", tags=["Cars"])
 
+_IMAGE_ERRORS = {
+    400: {
+        "description": (
+            "Besides the field validations, a new image URL (`agencyImage`, `photos`) is rejected with a stable `code`: "
+            "`invalid_upload_reference` (not issued for this car and slot), `uploaded_file_missing`, `empty_file`, "
+            "`file_too_large` or `uploaded_file_mismatch`; an invalid stored image is deleted."
+        ),
+    },
+    503: {"description": "`storage_unavailable`: the file storage could not be reached to check the file; retry later."},
+}
+
 
 @router.get(
     "",
@@ -54,7 +65,7 @@ def get_car(
 ) -> CarDetailResponseSchema:
     """Return the full detail for a car.
 
-    Includes all car fields, insurance/policy, linked associate, documents with presigned GET URLs
+    Includes all car fields, the insurance policies, linked associate, documents with presigned GET URLs
     and computed expiry status, and the assigned driver from the active contract (if any).
 
     Returns 404 if the car does not exist.
@@ -101,23 +112,49 @@ def create_car(
     return service.create_car(data=body)
 
 
-@router.patch("/{car_id}", response_model=CarResponseSchema, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/{car_id}",
+    response_model=CarResponseSchema,
+    status_code=status.HTTP_200_OK,
+    responses={
+        **_IMAGE_ERRORS,
+        403: {
+            "description": (
+                "`field_requires_owner`: a non-owner changed a document-sourced field (plate, VIN, engine, make, model, "
+                "year, passengers, legal owner, invoice and financing data read from documents); the detail lists the "
+                "fields, never the values."
+            ),
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": "Only an owner can change these document-sourced fields: plate, vin",
+                        "code": "field_requires_owner",
+                    },
+                },
+            },
+        },
+    },
+)
 def update_car(
     car_id: str,
     body: CarUpdateSchema = Body(..., description="Fields to update; omitted fields are left unchanged"),
     service: CarService = Depends(ServiceFactory.car_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+    user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
 ) -> CarResponseSchema:
-    """Update a car partially (car data, insurance/policy, associate and image URLs).
+    """Update a car partially (car data, associate and image URLs).
 
     The status is changed through `PATCH /{car_id}/status`. Documents and the assigned driver are
     managed elsewhere. Changing `vin` or `plate` re-validates uniqueness (excluding the car itself).
 
-    Returns 404 if the car does not exist; 400 if the vin/plate already exist, the policy expiration
-    date is in the past, the insurance provider or associate do not exist, or the resulting financing
-    data is incomplete; 422 if the body is empty or invalid.
+    The policies are managed through `/{car_id}/policies`.
+
+    Only an owner can change a document-sourced field; an administrator sending the stored value is accepted.
+
+    Returns 404 if the car does not exist; 403 `field_requires_owner` if a non-owner changes a document-sourced
+    field; 400 if the vin/plate already exist, the associate does not exist, or the resulting financing data is
+    incomplete; 422 if the body is empty or invalid.
     """
-    return service.update_car(car_id, body)
+    return service.update_car(car_id, body, user_role=user.role)
 
 
 @router.patch("/{car_id}/status", response_model=CarResponseSchema, status_code=status.HTTP_200_OK)

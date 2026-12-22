@@ -1,22 +1,40 @@
+import threading
 from dataclasses import dataclass
+from functools import cache
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from app.config.constants import StorageConfig
 from app.config.variables import R2
 from app.utils.logging_config import logger
 
+_client_lock = threading.Lock()
 
-def _get_client():
+
+@cache
+def build_client():
+    """Create the R2 client once; ``build_client.cache_clear()`` drops it."""
     return boto3.client(
         "s3",
         endpoint_url=R2.ENDPOINT,
         aws_access_key_id=R2.ACCESS_KEY_ID,
         aws_secret_access_key=R2.SECRET_ACCESS_KEY,
-        config=Config(signature_version="s3v4"),
+        config=Config(
+            signature_version="s3v4",
+            connect_timeout=StorageConfig.CONNECT_TIMEOUT_SECONDS,
+            read_timeout=StorageConfig.READ_TIMEOUT_SECONDS,
+            retries={"mode": "standard", "max_attempts": StorageConfig.MAX_ATTEMPTS},
+        ),
         region_name="auto",
     )
+
+
+def _get_client():
+    """Return the shared R2 client, created once under a lock (boto3 clients are thread-safe, creating them is not)."""
+    with _client_lock:
+        return build_client()
 
 
 @dataclass(frozen=True)
@@ -62,9 +80,18 @@ def generate_document_upload_url(
 
 def head_document(key: str) -> StoredObject | None:
     """Return the size, content type and ETag of a private document, or ``None`` when it does not exist."""
+    return _head_object(R2.DOCUMENTS_BUCKET, f"private/{key}")
+
+
+def head_image(key: str) -> StoredObject | None:
+    """Return the size, content type and ETag of a public image, or ``None`` when it does not exist."""
+    return _head_object(R2.IMAGES_BUCKET, key)
+
+
+def _head_object(bucket: str, key: str) -> StoredObject | None:
     client = _get_client()
     try:
-        response = client.head_object(Bucket=R2.DOCUMENTS_BUCKET, Key=f"private/{key}")
+        response = client.head_object(Bucket=bucket, Key=key)
     except ClientError as ex:
         if ex.response.get("Error", {}).get("Code") in _NOT_FOUND_CODES:
             return None
@@ -93,6 +120,11 @@ def copy_document(src: str, dst: str, if_match: str | None = None) -> None:
         CopySource={"Bucket": R2.DOCUMENTS_BUCKET, "Key": f"private/{src}"},
         **extra,
     )
+
+
+def is_not_found(ex: ClientError) -> bool:
+    """Return whether a storage error means the object does not exist."""
+    return ex.response.get("Error", {}).get("Code") in _NOT_FOUND_CODES
 
 
 def is_precondition_failed(ex: ClientError) -> bool:
@@ -134,18 +166,39 @@ def generate_document_read_url(key: str, expires_in: int = 3600) -> str:
     )
 
 
-def generate_image_upload_url(key: str, content_type: str, expires_in: int = 3600) -> str:
-    """Generate a presigned PUT URL to upload an image to the public bucket."""
+def generate_image_upload_url(
+    key: str,
+    content_type: str,
+    expires_in: int = 3600,
+    content_length: int | None = None,
+) -> str:
+    """Generate a presigned PUT URL to upload an image to the public bucket.
+
+    When *content_length* is given it is signed too, so R2 rejects a body of a different size.
+    """
     client = _get_client()
-    return client.generate_presigned_url(
-        "put_object",
-        Params={
-            "Bucket": R2.IMAGES_BUCKET,
-            "Key": key,
-            "ContentType": content_type,
-        },
-        ExpiresIn=expires_in,
-    )
+    params = {
+        "Bucket": R2.IMAGES_BUCKET,
+        "Key": key,
+        "ContentType": content_type,
+    }
+    if content_length is not None:
+        params["ContentLength"] = content_length
+    return client.generate_presigned_url("put_object", Params=params, ExpiresIn=expires_in)
+
+
+def image_key_from_url(url: str) -> str | None:
+    """Return the key of a public image URL of our bucket, or ``None`` when the URL is not ours."""
+    prefix = f"{R2.PUBLIC_URL.rstrip('/')}/"
+    if not R2.PUBLIC_URL or not url.startswith(prefix):
+        return None
+    return url[len(prefix) :]
+
+
+def delete_image(key: str) -> None:
+    """Permanently delete a public image that was never attached (rejected uploads)."""
+    client = _get_client()
+    client.delete_object(Bucket=R2.IMAGES_BUCKET, Key=key)
 
 
 def get_image_public_url(key: str) -> str:

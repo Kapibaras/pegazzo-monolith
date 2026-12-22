@@ -1,3 +1,5 @@
+from sqlalchemy.exc import IntegrityError
+
 from app.database.base import Base
 from app.errors.database import DBOperationError
 from app.models.car import Car, car_document_table
@@ -21,6 +23,10 @@ class DocumentRepository(DBRepository):
     def get_by_id(self, document_id: int) -> Document | None:
         """Return a document by its primary key."""
         return self.db.query(Document).filter_by(id=document_id).first()
+
+    def exists_by_url(self, url: str) -> bool:
+        """Return True if a document already points to the stored file *url*."""
+        return self.db.query(Document.id).filter(Document.url == url).first() is not None
 
     def car_exists(self, car_id: str) -> bool:
         """Return True if a non-deleted car with the given ID exists."""
@@ -51,6 +57,10 @@ class DocumentRepository(DBRepository):
                 return document
             self.db.commit()
             self.db.refresh(document)
+        except IntegrityError:
+            if commit:
+                self.db.rollback()
+            raise
         except Exception as ex:
             if commit:
                 self.db.rollback()
