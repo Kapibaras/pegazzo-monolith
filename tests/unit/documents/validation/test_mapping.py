@@ -27,7 +27,7 @@ def _passed(value: str) -> FieldResult:
 
 
 def _prefill(declared_type: str, entity_type: str, values: dict[str, FieldResult], catalog=CATALOG):
-    return build_prefill(form_mapping(declared_type, entity_type), values, catalog)
+    return build_prefill(form_mapping(declared_type, entity_type, values), values, catalog)
 
 
 class TestPrefillRule:
@@ -71,6 +71,7 @@ class TestCarMappings:
             "model_line": FieldResult("YARIS", FieldCheck.UNVERIFIED),
             "year": _passed("2023"),
             "passengers": FieldResult("5", FieldCheck.UNVERIFIED),
+            "owner_type": _passed("PERSON"),
             "owner_given_name": FieldResult("GABRIELA", FieldCheck.UNVERIFIED),
             "owner_surnames": FieldResult("FLORES RUIZ", FieldCheck.UNVERIFIED),
             "validity": FieldResult("2027-03-15", FieldCheck.PASS),
@@ -85,14 +86,46 @@ class TestCarMappings:
                 "model": "YARIS",
                 "year": "2023",
                 "passengers_number": "5",
+                "legal_owner_type": "PERSON",
                 "legal_owner_name": "GABRIELA",
                 "legal_owner_surnames": "FLORES RUIZ",
             },
             [],
         )
 
+    def test_company_owner_fills_the_legal_name_and_no_surnames(self):
+        values = {
+            "owner_type": _passed("COMPANY"),
+            "owner_name": FieldResult("TRANSPORTES DEL NORTE SA DE CV", FieldCheck.UNVERIFIED),
+            "owner_given_name": FieldResult(None, FieldCheck.UNVERIFIED, reason=ValidationReason.NOT_PRESENT),
+            "owner_surnames": FieldResult(None, FieldCheck.UNVERIFIED, reason=ValidationReason.NOT_PRESENT),
+        }
+
+        assert _prefill("circulation_card", "car", values) == (
+            {"legal_owner_type": "COMPANY", "legal_owner_name": "TRANSPORTES DEL NORTE SA DE CV"},
+            [],
+        )
+
+    def test_owner_fields_are_not_mapped_without_a_trusted_owner_type(self):
+        values = {
+            "owner_type": FieldResult("OTHER", FieldCheck.FAIL, reason=ValidationReason.FORMAT),
+            "owner_name": FieldResult("FLORES RUIZ GABRIELA", FieldCheck.UNVERIFIED),
+            "owner_given_name": FieldResult("GABRIELA", FieldCheck.UNVERIFIED),
+            "owner_surnames": FieldResult("FLORES RUIZ", FieldCheck.UNVERIFIED),
+        }
+
+        assert (
+            form_mapping("circulation_card", "car", values)
+            .keys()
+            .isdisjoint(
+                {"legal_owner_name", "legal_owner_surnames"},
+            )
+        )
+        assert _prefill("circulation_card", "car", values) == ({}, [])
+
     def test_owner_not_split_by_the_model_is_not_prefilled(self):
         values = {
+            "owner_type": _passed("PERSON"),
             "owner_name": FieldResult("FLORES RUIZ GABRIELA", FieldCheck.UNVERIFIED),
             "owner_given_name": FieldResult(None, FieldCheck.UNVERIFIED, reason=ValidationReason.NOT_PRESENT),
             "owner_surnames": FieldResult(None, FieldCheck.UNVERIFIED, reason=ValidationReason.NOT_PRESENT),
@@ -230,7 +263,7 @@ class TestPersonMappings:
         [("driver_license", "driver"), ("proof_of_address", "driver"), ("amortization_table", "car"), ("ine", "car")],
     )
     def test_types_without_mapping(self, declared_type, entity_type):
-        assert form_mapping(declared_type, entity_type) == {}
+        assert form_mapping(declared_type, entity_type, {}) == {}
 
 
 class TestInsurerCatalog:
@@ -275,6 +308,7 @@ class TestAiSourcedFormFields:
             "model",
             "year",
             "passengers_number",
+            "legal_owner_type",
             "legal_owner_name",
             "legal_owner_surnames",
             "bill_number",

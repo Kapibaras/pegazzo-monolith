@@ -2,7 +2,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from app.documents.registry import get_all_specs, get_doc_type_spec
-from app.documents.validation.engine import NON_BLOCKING_REASONS, FieldResult
+from app.documents.validation.engine import NON_BLOCKING_REASONS, TRUSTED_CHECKS, FieldResult
 from app.documents.validation.normalizers import title_words, words
 from app.enum.document import FieldCheck, ValidationWarningCode
 
@@ -13,10 +13,22 @@ TRANSFORMS = frozenset({TRANSFORM_TITLE_WORDS, TRANSFORM_INSURER_CATALOG})
 INSURER_STOPWORDS = frozenset({"S", "A", "SA", "SAB", "DE", "C", "V", "CV", "SEGUROS", "SEGURO", "COMPANIA", "CIA"})
 
 
-def form_mapping(declared_type: str, entity_type: str) -> dict[str, Any]:
-    """Return the `form_mapping` of *declared_type* for *entity_type* (form field -> source), empty when undefined."""
+def form_mapping(declared_type: str, entity_type: str, fields: Mapping[str, FieldResult]) -> dict[str, Any]:
+    """Return the `form_mapping` of *declared_type* for *entity_type* (form field -> source), empty when undefined.
+
+    An entry `{"by": field, value: source, ...}` takes the source of the trusted value of *field* in *fields*; the
+    form field is left out when that value is not trusted or has no source.
+    """
     spec = get_doc_type_spec(declared_type) or {}
-    return spec.get("form_mapping", {}).get(entity_type, {})
+    mapping = {}
+    for form_field, source in spec.get("form_mapping", {}).get(entity_type, {}).items():
+        if isinstance(source, dict) and "by" in source:
+            selector = fields.get(source["by"])
+            if selector is None or selector.check not in TRUSTED_CHECKS or selector.value not in source:
+                continue
+            source = source[selector.value]
+        mapping[form_field] = source
+    return mapping
 
 
 def mapping_sources(source: str | list[str] | dict[str, Any]) -> tuple[list[str], str | None]:

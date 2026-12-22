@@ -19,13 +19,23 @@ class TestValidationBlock:
         spec = SPECS[name]
 
         assert "validators" not in spec
-        assert set(spec["validation"]) - {"name_initials"} == {"key_fields", "rules", "consistency", "cross_checks"}
+        assert set(spec["validation"]) - {"name_initials", "key_fields_when"} == {
+            "key_fields",
+            "rules",
+            "consistency",
+            "cross_checks",
+        }
 
     def test_key_fields_and_rules_reference_fields_of_the_type(self, name):
         validation, fields = SPECS[name]["validation"], set(SPECS[name].get("fields", {}))
 
         assert set(validation["key_fields"]) <= fields
         assert set(validation["rules"]) <= fields
+        when = validation.get("key_fields_when")
+        if when:
+            assert when["field"] in validation["key_fields"]
+            for conditional in when["values"].values():
+                assert set(conditional) <= fields
 
     def test_rules_name_known_validators(self, name):
         for validators in SPECS[name]["validation"]["rules"].values():
@@ -67,10 +77,16 @@ class TestValidationBlock:
         for entity_type, mapping in spec["form_mapping"].items():
             assert entity_type in spec["allowed_entity_types"]
             for source in mapping.values():
-                sources, transform = mapping_sources(source)
+                if isinstance(source, dict) and "by" in source:
+                    assert source["by"] in fields
+                    options = [option for key, option in source.items() if key != "by"]
+                else:
+                    options = [source]
+                for option in options:
+                    sources, transform = mapping_sources(option)
 
-                assert set(sources) <= fields
-                assert transform is None or transform in TRANSFORMS
+                    assert set(sources) <= fields
+                    assert transform is None or transform in TRANSFORMS
 
 
 def test_every_form_field_has_one_owner_document():
@@ -90,7 +106,7 @@ def test_every_form_field_has_one_owner_document():
     [
         (
             "circulation_card",
-            ["plate", "vin", "engine_number", "brand", "model_line", "year", "owner_given_name", "owner_surnames"],
+            ["plate", "vin", "engine_number", "brand", "model_line", "year", "owner_type"],
         ),
         ("ine", ["curp", "given_name", "first_surname", "expiry_year"]),
         ("invoice", ["vin", "invoice_number"]),

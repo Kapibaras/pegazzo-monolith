@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -94,13 +95,35 @@ def _validate_field(name: str, raw: str | None, unreadable: set[str], required: 
     return _validate_value(raw, rules)
 
 
+def key_fields_of(validation: Mapping[str, Any], fields: Mapping[str, FieldResult]) -> list[str]:
+    """Return the key fields of a type: its fixed ones plus those of the `key_fields_when` field's trusted value."""
+    key_fields = list(validation.get("key_fields", []))
+    when = validation.get("key_fields_when")
+    if when:
+        selector = fields.get(when["field"])
+        if selector is not None and selector.check in TRUSTED_CHECKS:
+            key_fields.extend(when["values"].get(selector.value, []))
+    return key_fields
+
+
 def validate_level1(extraction: ExtractionResult, declared_type: str) -> Level1Result:
     """Validate an extraction against the rules of *declared_type* in its doc type definition."""
     spec = get_doc_type_spec(declared_type) or {}
     validation = spec.get("validation", {})
     rules = validation.get("rules", {})
-    required = set(validation.get("key_fields", [])) | set(spec.get("expected_fields", []))
+    expected = set(spec.get("expected_fields", []))
     unreadable = set(extraction.unreadable_fields)
+    selectors = {}
+    if when := validation.get("key_fields_when"):
+        name = when["field"]
+        selectors[name] = _validate_field(
+            name,
+            extraction.fields.get(name),
+            unreadable,
+            expected | set(validation.get("key_fields", [])),
+            rules.get(name, []),
+        )
+    required = set(key_fields_of(validation, selectors)) | expected
     fields = {
         name: _validate_field(name, extraction.fields.get(name), unreadable, required, rules.get(name, []))
         for name in spec.get("fields", {})

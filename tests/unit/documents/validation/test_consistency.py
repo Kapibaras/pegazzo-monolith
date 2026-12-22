@@ -11,6 +11,7 @@ from app.documents.validation.consistency import (
     elector_key_sex,
     rfc_birth_date,
     rfc_curp,
+    rfc_owner_type,
     run_consistency,
 )
 from app.enum.document import ValidationReason
@@ -67,6 +68,20 @@ class TestRfcBirthDate:
     )
     def test_rfc_curp(self, rfc, consistent):
         assert rfc_curp(rfc, CURP) is consistent
+
+    @pytest.mark.parametrize(
+        ("rfc", "owner_type", "consistent"),
+        [
+            ("ABC560427AB1", "COMPANY", True),
+            ("HEGG560427AB1", "PERSON", True),
+            ("ABC560427AB1", "PERSON", False),
+            ("HEGG560427AB1", "COMPANY", False),
+            ("XAXX010101000", "COMPANY", True),
+        ],
+        ids=["company", "person", "company rfc on a person", "person rfc on a company", "generic"],
+    )
+    def test_rfc_owner_type(self, rfc, owner_type, consistent):
+        assert rfc_owner_type(rfc, owner_type) is consistent
 
     def test_rfc_curp_fails_the_certificate_rfc(self):
         checks = [{"check": "rfc_curp", "fields": ["rfc", "curp"]}]

@@ -1,5 +1,7 @@
 import unicodedata
 
+from app.enum.crm import LegalOwnerType
+
 CAR_COLORS = (
     "Blanco",
     "Negro",
@@ -34,3 +36,12 @@ def canonical_car_color(value: str) -> str | None:
 def normalize_agency_color(value: str) -> str:
     """Trim, collapse inner spaces and capitalize each word (`gris  plata` -> `Gris Plata`)."""
     return " ".join(word.capitalize() for word in value.split())
+
+
+def legal_owner_error(owner_type: str, surnames: str | None) -> str | None:
+    """Return why the surnames do not fit the legal owner type (a person has them, a company has none), or ``None``."""
+    if owner_type == LegalOwnerType.PERSON and surnames is None:
+        return "legalOwnerSurnames is required when legalOwnerType is PERSON"
+    if owner_type == LegalOwnerType.COMPANY and surnames is not None:
+        return "legalOwnerSurnames must be null when legalOwnerType is COMPANY"
+    return None

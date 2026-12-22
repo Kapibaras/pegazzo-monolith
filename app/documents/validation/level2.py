@@ -7,7 +7,7 @@ from app.documents.registry import get_doc_type_spec
 from app.documents.validation.acceptance import evaluate_acceptance, expiry_date
 from app.documents.validation.consistency import distrusted_fields, inconsistent_key_fields
 from app.documents.validation.cross_checks import run_cross_checks
-from app.documents.validation.engine import TRUSTED_CHECKS, FieldResult, Level1Result
+from app.documents.validation.engine import TRUSTED_CHECKS, FieldResult, Level1Result, key_fields_of
 from app.documents.validation.initials import name_initials_mismatches
 from app.documents.validation.mapping import build_prefill, form_mapping, mapping_sources
 from app.enum.document import FieldCheck, RejectionReason, ValidationReason, ValidationWarningCode
@@ -118,7 +118,7 @@ def validate_level2(
     """
     spec = get_doc_type_spec(declared_type) or {}
     validation = spec.get("validation", {})
-    key_fields = validation.get("key_fields", [])
+    key_fields = key_fields_of(validation, level1.fields)
     fields = _distrust_inconsistent(level1, validation.get("consistency", []))
     fields, conflicts = run_cross_checks(validation.get("cross_checks", []), fields, key_fields, siblings or {}, entity)
     trusted = {name: result.value for name, result in level1.fields.items() if result.check in TRUSTED_CHECKS}
@@ -129,7 +129,7 @@ def validate_level2(
     prefill: dict[str, str | int] = {}
     warnings: list[ValidationWarning] = []
     if rejection_reason is None:
-        mapping = form_mapping(declared_type, entity_type)
+        mapping = form_mapping(declared_type, entity_type, fields)
         warnings = _failed_form_fields(fields, mapping)
         prefill, insurer_warnings = build_prefill(mapping, fields, insurer_catalog)
         warnings.extend(_unverified_prefilled(fields, mapping, prefill))

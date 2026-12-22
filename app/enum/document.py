@@ -130,6 +130,7 @@ class ValidationReason(StrEnum):
     NON_DATE_VALUE = "non_date_value"
     INCONSISTENT_BIRTH_DATE = "inconsistent_birth_date"
     INCONSISTENT_SEX = "inconsistent_sex"
+    INCONSISTENT_OWNER_TYPE = "inconsistent_owner_type"
     AMOUNTS_MISMATCH = "amounts_mismatch"
     DATES_OUT_OF_ORDER = "dates_out_of_order"
     TYPE_MISMATCH = "type_mismatch"

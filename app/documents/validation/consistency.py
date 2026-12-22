@@ -2,10 +2,12 @@ from collections.abc import Callable, Mapping
 from decimal import Decimal
 
 from app.documents.validation.check_digits import GENERIC_RFCS
+from app.enum.crm import LegalOwnerType
 from app.enum.document import ValidationReason
 
 AMOUNT_TOLERANCE = Decimal("1.00")
 PERSON_RFC_LENGTH = 13
+COMPANY_RFC_LENGTH = 12
 
 
 def curp_birth_date(curp: str, birth_date: str) -> bool:
@@ -44,6 +46,11 @@ def rfc_curp(rfc: str, curp: str) -> bool:
     return not has_person_rfc_date(rfc) or rfc[4:10] == curp[4:10]
 
 
+def rfc_owner_type(rfc: str, owner_type: str) -> bool:
+    """Check that a 12-character RFC belongs to a `COMPANY` and a 13-character one to a `PERSON`; generic RFCs pass."""
+    return rfc in GENERIC_RFCS or (owner_type == LegalOwnerType.COMPANY) == (len(rfc) == COMPANY_RFC_LENGTH)
+
+
 def amounts_sum(subtotal: str, tax: str, total: str) -> bool:
     """Check `subtotal + tax = total` within ``AMOUNT_TOLERANCE`` (rounding on printed CFDI)."""
     return abs(Decimal(subtotal) + Decimal(tax) - Decimal(total)) <= AMOUNT_TOLERANCE
@@ -68,6 +75,7 @@ CHECKS: dict[str, tuple[Callable[..., bool], ValidationReason]] = {
     "elector_key_birth_date": (elector_key_birth_date, ValidationReason.INCONSISTENT_BIRTH_DATE),
     "elector_key_sex": (elector_key_sex, ValidationReason.INCONSISTENT_SEX),
     "rfc_curp": (rfc_curp, ValidationReason.INCONSISTENT_BIRTH_DATE),
+    "rfc_owner_type": (rfc_owner_type, ValidationReason.INCONSISTENT_OWNER_TYPE),
 }
 
 

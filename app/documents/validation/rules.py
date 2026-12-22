@@ -17,6 +17,7 @@ from app.documents.validation.check_digits import (
     vin_check_digit,
 )
 from app.documents.validation.normalizers import compact, normalize_amount, normalize_date, upper
+from app.enum.crm import LegalOwnerType
 from app.enum.document import FieldCheck, ValidationReason
 
 MIN_YEAR = 1900
@@ -27,6 +28,7 @@ REGEX_PREFIX = "regex:"
 VIN_PATTERN = re.compile(r"[A-HJ-NPR-Z0-9]{17}")
 PLATE_PATTERN = re.compile(r"(?=.*\d)[A-Z0-9]{5,8}")
 VALIDITY_WORDS = frozenset({"CONDICIONADA", "CONDICIONADO", "PERMANENTE", "INDEFINIDA", "INDEFINIDO"})
+OWNER_TYPES = frozenset(LegalOwnerType)
 SEX_VALUES = {"H": "H", "HOMBRE": "H", "M": "M", "MUJER": "M", "X": "X"}
 NAME_SYMBOLS = frozenset(" '`\u00b4\u2018\u2019-.,&")
 
@@ -182,6 +184,12 @@ def sex(raw: str) -> Outcome:
     return _passed(SEX_VALUES[value]) if value in SEX_VALUES else _failed(value, ValidationReason.FORMAT)
 
 
+def owner_type(raw: str) -> Outcome:
+    """Legal owner type: `PERSON` or `COMPANY`."""
+    value = upper(raw)
+    return _passed(value) if value in OWNER_TYPES else _failed(value, ValidationReason.FORMAT)
+
+
 def person_name(raw: str) -> Outcome:
     """Person name: letters (accents, Ñ and Ü included), spaces, `- . , &` and apostrophes; a digit or another symbol is `format`.
 
@@ -212,6 +220,7 @@ VALIDATORS: dict[str, Callable[[str], Outcome]] = {
     "date": date_value,
     "expiry_year": expiry_year,
     "non_empty": non_empty,
+    "owner_type": owner_type,
     "person_name": person_name,
     "plate": plate,
     "postal_code": postal_code,

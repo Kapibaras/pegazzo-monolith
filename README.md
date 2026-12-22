@@ -460,6 +460,10 @@ RUN_GEMINI_INTEGRATION=1 GEMINI_SAMPLE_TYPE=ine GEMINI_SAMPLE_FILES="front.jpg;b
 
 `TM` (manual), `TA` (automatic) and `TA_CVT` (automatic CVT). The folio uses `(TA)` for both `TA` and `TA_CVT`, so existing and new folios keep the same format.
 
+### Legal owner (`LegalOwnerType`)
+
+`legal_owner_type` is `PERSON` or `COMPANY` (PGZ-207). A person has `legal_owner_name` (given names) and `legal_owner_surnames`; a company has only `legal_owner_name`, its whole legal name with the legal form (up to 150 characters), and `legal_owner_surnames` is `null`. `POST /management/cars` defaults the type to `PERSON` and answers `422` when the surnames do not fit it. `PATCH` validates the resulting car: changing to `COMPANY` needs `legalOwnerSurnames: null` in the same request, changing to `PERSON` needs surnames, otherwise `422` with code `legal_owner_invalid`. The `ck_car_legal_owner_surnames_by_type` constraint enforces the same rule in the database. The folio prefix `PG` still comes from `legalOwnerIsPegazzo` in the folio endpoint.
+
 ### Colors
 
 `color` must be one of `Blanco, Negro, Gris, Plata, Rojo, Azul, Verde, Amarillo, Naranja, Café, Beige, Dorado, Morado, Rosa` (`app/utils/car.py`, `CAR_COLORS`). Accents and case are ignored and the canonical spelling is stored (`cafe` → `Café`). It is only validated when it is sent, so a car with a legacy color can still be edited. `agency_color` is free text stored with capitalized words (`gris plata` → `Gris Plata`).
@@ -531,11 +535,11 @@ Every field of the type appears in the result:
 
 ### Rule catalog
 
-Declared per type in the `validation` block of `app/documents/doc_types/<type>.json`. Key fields are the ones that make the document not acceptable when they are missing or fail (PGZ-171).
+Declared per type in the `validation` block of `app/documents/doc_types/<type>.json`. Key fields are the ones that make the document not acceptable when they are missing or fail (PGZ-171). `key_fields_when` adds key fields by the trusted value of another field (`{"field": "owner_type", "values": {"PERSON": [...], "COMPANY": [...]}}`); they are required in level 1 and checked by the acceptance rule only for that value.
 
 | Type | Key fields | Rules (field: validators) | Consistency |
 |---|---|---|---|
-| `circulation_card` | `plate`, `vin`, `engine_number`, `brand`, `model_line`, `year`, `owner_given_name`, `owner_surnames` | `rfc`: `rfc`<br>`curp`: `curp`<br>`plate`: `plate`<br>`vin`: `vin`<br>`year`: `year`<br>`issue_date`: `date`<br>`validity`: `date`<br>`registration_number`: `regex:\d{10}`<br>`card_number`: `regex:\d{10,11}` | `dates_in_order` (issue_date, validity) |
+| `circulation_card` | `plate`, `vin`, `engine_number`, `brand`, `model_line`, `year`, `owner_type`; plus `owner_given_name`, `owner_surnames` for a `PERSON` or `owner_name` for a `COMPANY` | `owner_type`: `owner_type`<br>`owner_given_name`, `owner_surnames`: `person_name`<br>`rfc`: `rfc`<br>`curp`: `curp`<br>`plate`: `plate`<br>`vin`: `vin`<br>`year`: `year`<br>`issue_date`: `date`<br>`validity`: `date`<br>`registration_number`: `regex:\d{10}`<br>`card_number`: `regex:\d{10,11}` | `dates_in_order` (issue_date, validity)<br>`rfc_owner_type` (rfc, owner_type) |
 | `ine` | `curp`, `given_name`, `first_surname`, `expiry_year` | `full_name`, `given_name`, `first_surname`, `second_surname`: `person_name`<br>`curp`: `curp`<br>`clave_elector`: `regex:[A-Z]{6}\d{8}[HM]\d{3}`<br>`date_of_birth`: `date`<br>`expiry_year`: `expiry_year`<br>`issue_year`: `year`<br>`gender`: `sex`<br>`postal_code`: `postal_code`<br>`id_number`: `regex:IDMEX\d{10}` | `curp_birth_date` (curp, date_of_birth)<br>`curp_sex` (curp, gender)<br>`elector_key_birth_date` (clave_elector, date_of_birth)<br>`elector_key_sex` (clave_elector, gender)<br>`dates_in_order` (issue_year, expiry_year)<br>`birth_before_issue_year` (date_of_birth, issue_year) |
 | `invoice` | `vin`, `invoice_number` | `folio_fiscal`: `regex:[0-9A-F]{32}`<br>`issue_date`: `date`<br>`issuer_rfc`: `rfc`<br>`customer_rfc`: `rfc`<br>`model_year`: `year`<br>`vin`: `vin`<br>`subtotal`: `amount`<br>`iva`: `amount`<br>`total`: `amount` | `amounts_sum` (subtotal, iva, total) |
 | `invoice_letter` | `contract_number`, `vin` | `vin`: `vin`<br>`letter_date`: `date`<br>`amount`: `amount`<br>`model_year`: `year` | - |
@@ -560,16 +564,17 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 | `amount` | decimal without `$`, `MXN`, `M.N.` or thousands separators |
 | `non_empty` | any non-blank value |
 | `sex` | `H`, `M` or `X` (also `HOMBRE` / `MUJER`) |
+| `owner_type` | `PERSON` or `COMPANY` |
 | `person_name` | letters (accents, `Ñ`, `Ü`), spaces, `- . , &` and apostrophes (`'`, `’`, `‘`, `` ` ``, `´`); a digit or another symbol is `format`. A well-formed name stays `unverified` (the format does not prove it was read right). The punctuation of a legal entity name (`PEGAZZO, S.A. DE C.V.`) is accepted |
 | `regex:<pattern>` | the compact value (upper case, no spaces, hyphens or dots) matches the pattern |
 
 **Look-alike correction**: when a `curp` or `rfc` fails, or when a `vin` or `clabe` has a character its format does not allow (an `I`, `O` or `Q` in a VIN, a letter in a CLABE), every single-character swap of `1/I`, `0/O`, `5/S`, `8/B`, `2/Z` is tried, only where the format allows the other class (a digit position never gets a letter). The value is `corrected` only if exactly one candidate passes; otherwise the field keeps its failure.
 
-**Consistency checks**: `curp_birth_date`, `curp_sex`, `elector_key_birth_date`, `elector_key_sex`, `amounts_sum` (`subtotal + iva = total`, tolerance `AMOUNT_TOLERANCE` = 1.00), `dates_in_order`, `birth_before_issue_year` (the birth year is before the four-digit issue year) and `rfc_curp` (a 13-character person RFC encodes the same `YYMMDD` as the CURP; a 12-character legal entity RFC and the generic `XAXX010101000` / `XEXX010101000` are not compared). They run only when all their fields `pass` or are `corrected`. In level 2, a failing check that includes a key field rejects the document (`validation_failed`): a birth date or sex that contradicts the CURP of an INE, reversed coverage dates of a policy. A check without key fields can name a `distrust` field, the value without a check digit (`total` of `amounts_sum` in the invoice): when the check fails, that field becomes `fail` with the check reason, so it is neither prefilled nor cross-checked.
+**Consistency checks**: `curp_birth_date`, `curp_sex`, `elector_key_birth_date`, `elector_key_sex`, `amounts_sum` (`subtotal + iva = total`, tolerance `AMOUNT_TOLERANCE` = 1.00), `dates_in_order`, `birth_before_issue_year` (the birth year is before the four-digit issue year), `rfc_curp` (a 13-character person RFC encodes the same `YYMMDD` as the CURP; a 12-character legal entity RFC and the generic `XAXX010101000` / `XEXX010101000` are not compared) and `rfc_owner_type` (a 12-character RFC belongs to a `COMPANY`, a 13-character one to a `PERSON`; generic RFCs pass). They run only when all their fields `pass` or are `corrected`. In level 2, a failing check that includes a key field rejects the document (`validation_failed`): a birth date or sex that contradicts the CURP of an INE, reversed coverage dates of a policy. A check without key fields can name a `distrust` field, the value without a check digit (`total` of `amounts_sum` in the invoice): when the check fails, that field becomes `fail` with the check reason, so it is neither prefilled nor cross-checked.
 
 ### Reason codes
 
-`ValidationReason` (`app/enum/document.py`): `format`, `length`, `out_of_range`, `check_digit`, `vin_check_digit`, `unknown_bank`, `unreadable`, `missing`, `not_present`, `non_date_value`, `inconsistent_birth_date`, `inconsistent_sex`, `amounts_mismatch`, `dates_out_of_order`, `type_mismatch`.
+`ValidationReason` (`app/enum/document.py`): `format`, `length`, `out_of_range`, `check_digit`, `vin_check_digit`, `unknown_bank`, `unreadable`, `missing`, `not_present`, `non_date_value`, `inconsistent_birth_date`, `inconsistent_sex`, `inconsistent_owner_type`, `amounts_mismatch`, `dates_out_of_order`, `type_mismatch`.
 
 `NON_BLOCKING_REASONS` (`vin_check_digit`) are flags, never proof: level 2 excludes them from the acceptance rule even on key fields.
 
@@ -610,11 +615,11 @@ Every form field has one owner document: only its mapping fills the field, and o
 
 ### Form mapping
 
-Declared per type and entity in the `form_mapping` block of the doc type JSON (form field ← extracted field). It is the contract with the registration forms (PGZ-188, PGZ-191, PGZ-194): keep the form field names stable. Several sources are joined with one space; `title_words` trims, collapses spaces and capitalizes words; `insurer_catalog` matches the insurer name (accents, punctuation, `S.A. de C.V.`, `Seguros` ignored) against the catalog.
+Declared per type and entity in the `form_mapping` block of the doc type JSON (form field ← extracted field). It is the contract with the registration forms (PGZ-188, PGZ-191, PGZ-194): keep the form field names stable. Several sources are joined with one space; `{"by": "owner_type", "PERSON": ..., "COMPANY": ...}` takes the source of the trusted value of that field, and the form field is not mapped when the value is not trusted or has no source; `title_words` trims, collapses spaces and capitalizes words; `insurer_catalog` matches the insurer name (accents, punctuation, `S.A. de C.V.`, `Seguros` ignored) against the catalog.
 
 | Type | Entity | Form field ← extracted field |
 |---|---|---|
-| `circulation_card` | `car` | `plate` ← `plate`<br>`vin` ← `vin`<br>`engine_serial_number` ← `engine_number`<br>`make` ← `brand`<br>`model` ← `model_line`<br>`year` ← `year`<br>`passengers_number` ← `passengers`<br>`legal_owner_name` ← `owner_given_name`<br>`legal_owner_surnames` ← `owner_surnames` |
+| `circulation_card` | `car` | `plate` ← `plate`<br>`vin` ← `vin`<br>`engine_serial_number` ← `engine_number`<br>`make` ← `brand`<br>`model` ← `model_line`<br>`year` ← `year`<br>`passengers_number` ← `passengers`<br>`legal_owner_type` ← `owner_type`<br>`legal_owner_name` ← `owner_given_name` (`PERSON`) or `owner_name` (`COMPANY`)<br>`legal_owner_surnames` ← `owner_surnames` (`PERSON` only) |
 | `invoice` | `car` | `bill_number` ← `invoice_number`<br>`unit_billing_value` ← `total`<br>`agency_color` ← `color` (title_words) |
 | `invoice_letter` | `car` | `financing_agency` ← `financier`<br>`financing_contract_number` ← `contract_number` |
 | `insurance_policy` | `car` | `insurance_provider_id` ← `insurer` (insurer_catalog)<br>`policy_number` ← `policy_number`<br>`start_date` ← `coverage_start`<br>`expiration_date` ← `coverage_end` |

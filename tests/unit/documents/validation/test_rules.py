@@ -10,6 +10,7 @@ from app.documents.validation.rules import (
     date_value,
     get_validator,
     non_empty,
+    owner_type,
     person_name,
     plate,
     postal_code,
@@ -215,6 +216,13 @@ class TestSimpleRules:
 
     def test_sex_unknown(self):
         _assert(sex("F"), FAIL, "F", ValidationReason.FORMAT)
+
+    @pytest.mark.parametrize(("value", "normalized"), [("person", "PERSON"), ("COMPANY", "COMPANY")])
+    def test_owner_type(self, value, normalized):
+        _assert(owner_type(value), PASS, normalized)
+
+    def test_owner_type_unknown(self):
+        _assert(owner_type("MORAL"), FAIL, "MORAL", ValidationReason.FORMAT)
 
 
 class TestPersonNameRule:

@@ -1,4 +1,4 @@
-from sqlalchemy import JSON, Boolean, Column, Date, ForeignKey, Index, Integer, Numeric, String, Table
+from sqlalchemy import JSON, Boolean, CheckConstraint, Column, Date, ForeignKey, Index, Integer, Numeric, String, Table
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -29,6 +29,11 @@ class Car(Base):
         Index("ix_car_id_trgm", "id", postgresql_using="gin", postgresql_ops={"id": "gin_trgm_ops"}),
         Index("ix_car_make_trgm", "make", postgresql_using="gin", postgresql_ops={"make": "gin_trgm_ops"}),
         Index("ix_car_model_trgm", "model", postgresql_using="gin", postgresql_ops={"model": "gin_trgm_ops"}),
+        CheckConstraint(
+            "(legal_owner_type = 'PERSON' AND legal_owner_surnames IS NOT NULL) "
+            "OR (legal_owner_type = 'COMPANY' AND legal_owner_surnames IS NULL)",
+            name="ck_car_legal_owner_surnames_by_type",
+        ),
     )
     id = Column(String(30), primary_key=True, nullable=False)
     status = Column(String(20), nullable=False)
@@ -49,8 +54,9 @@ class Car(Base):
     bill_number = Column(String(30), nullable=False)
     features = Column(JSON, nullable=False)
     details = Column(JSON, nullable=False)
-    legal_owner_name = Column(String(50), nullable=False)
-    legal_owner_surnames = Column(String(100), nullable=False)
+    legal_owner_type = Column(String(10), nullable=False, server_default="PERSON")
+    legal_owner_name = Column(String(150), nullable=False)
+    legal_owner_surnames = Column(String(100), nullable=True)
     associate = relationship("Associate", secondary=associate_car, back_populates="cars")
     documents = relationship("Document", secondary=car_document_table)
     tires = relationship("CarTire", order_by="CarTire.position", cascade="all, delete-orphan", passive_deletes=True)
