@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -27,6 +28,7 @@ VIN_PATTERN = re.compile(r"[A-HJ-NPR-Z0-9]{17}")
 PLATE_PATTERN = re.compile(r"(?=.*\d)[A-Z0-9]{5,8}")
 VALIDITY_WORDS = frozenset({"CONDICIONADA", "CONDICIONADO", "PERMANENTE", "INDEFINIDA", "INDEFINIDO"})
 SEX_VALUES = {"H": "H", "HOMBRE": "H", "M": "M", "MUJER": "M", "X": "X"}
+NAME_SYMBOLS = frozenset(" '`\u00b4\u2018\u2019-.,&")
 
 
 @dataclass(frozen=True)
@@ -180,6 +182,18 @@ def sex(raw: str) -> Outcome:
     return _passed(SEX_VALUES[value]) if value in SEX_VALUES else _failed(value, ValidationReason.FORMAT)
 
 
+def person_name(raw: str) -> Outcome:
+    """Person name: letters (accents, Ñ and Ü included), spaces, `- . , &` and apostrophes; a digit or another symbol is `format`.
+
+    The characters of a legal entity name (`PEGAZZO, S.A. DE C.V.`) are accepted too. A well-formed name stays
+    `unverified`: the format does not prove the name was read right.
+    """
+    value = " ".join(raw.split())
+    if all(char.isalpha() or char in NAME_SYMBOLS or unicodedata.combining(char) for char in value):
+        return Outcome(FieldCheck.UNVERIFIED, value)
+    return _failed(value, ValidationReason.FORMAT)
+
+
 def regex(pattern: str) -> Callable[[str], Outcome]:
     """Build a validator that matches the compact value against *pattern*."""
     compiled = re.compile(pattern, re.ASCII)
@@ -198,6 +212,7 @@ VALIDATORS: dict[str, Callable[[str], Outcome]] = {
     "date": date_value,
     "expiry_year": expiry_year,
     "non_empty": non_empty,
+    "person_name": person_name,
     "plate": plate,
     "postal_code": postal_code,
     "rfc": rfc,

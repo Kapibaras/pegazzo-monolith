@@ -455,7 +455,7 @@ Every field of the type appears in the result:
 ```
 
 - `value` is the normalized value; `raw_value` is what the model read, only when it differs.
-- `check`: `pass`, `fail`, `corrected` (look-alike correction) or `unverified` (no rule applies, absent optional field, or a validity word).
+- `check`: `pass`, `fail`, `corrected` (look-alike correction) or `unverified` (no rule applies, a well-formed `person_name`, absent optional field, or a validity word).
 - A field in `unreadable_fields` is `fail` / `unreadable`. An absent key or expected field is `fail` / `missing`, even if the model did not flag it. Any other absent field is `unverified` / `not_present`. A not-applicable marker (`NA`, `N/A`, `N.A.`, `S/P`, `NO APLICA`, `SIN PLACAS`, `ABSENT_VALUES` in `engine.py`) counts as absent.
 - `reasons` are document level: `type_mismatch` when `detected_type` differs from the declared type, and the consistency failures.
 
@@ -465,12 +465,12 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 
 | Type | Key fields | Rules (field: validators) | Consistency |
 |---|---|---|---|
-| `circulation_card` | `plate`, `vin`, `engine_number`, `brand`, `model_line`, `year`, `owner_given_name`, `owner_surnames` | `rfc`: `rfc`<br>`plate`: `plate`<br>`vin`: `vin`<br>`year`: `year`<br>`issue_date`: `date`<br>`validity`: `date`<br>`registration_number`: `regex:\d{10}`<br>`card_number`: `regex:\d{10,11}` | `dates_in_order` (issue_date, validity) |
-| `ine` | `curp`, `given_name`, `first_surname`, `expiry_year` | `curp`: `curp`<br>`clave_elector`: `regex:[A-Z]{6}\d{8}[HM]\d{3}`<br>`date_of_birth`: `date`<br>`expiry_year`: `expiry_year`<br>`issue_year`: `year`<br>`gender`: `sex`<br>`postal_code`: `postal_code`<br>`id_number`: `regex:IDMEX\d{10}` | `curp_birth_date` (curp, date_of_birth)<br>`curp_sex` (curp, gender)<br>`elector_key_birth_date` (clave_elector, date_of_birth)<br>`elector_key_sex` (clave_elector, gender)<br>`dates_in_order` (issue_year, expiry_year) |
+| `circulation_card` | `plate`, `vin`, `engine_number`, `brand`, `model_line`, `year`, `owner_given_name`, `owner_surnames` | `rfc`: `rfc`<br>`curp`: `curp`<br>`plate`: `plate`<br>`vin`: `vin`<br>`year`: `year`<br>`issue_date`: `date`<br>`validity`: `date`<br>`registration_number`: `regex:\d{10}`<br>`card_number`: `regex:\d{10,11}` | `dates_in_order` (issue_date, validity) |
+| `ine` | `curp`, `given_name`, `first_surname`, `expiry_year` | `full_name`, `given_name`, `first_surname`, `second_surname`: `person_name`<br>`curp`: `curp`<br>`clave_elector`: `regex:[A-Z]{6}\d{8}[HM]\d{3}`<br>`date_of_birth`: `date`<br>`expiry_year`: `expiry_year`<br>`issue_year`: `year`<br>`gender`: `sex`<br>`postal_code`: `postal_code`<br>`id_number`: `regex:IDMEX\d{10}` | `curp_birth_date` (curp, date_of_birth)<br>`curp_sex` (curp, gender)<br>`elector_key_birth_date` (clave_elector, date_of_birth)<br>`elector_key_sex` (clave_elector, gender)<br>`dates_in_order` (issue_year, expiry_year)<br>`birth_before_issue_year` (date_of_birth, issue_year) |
 | `invoice` | `vin`, `invoice_number` | `folio_fiscal`: `regex:[0-9A-F]{32}`<br>`issue_date`: `date`<br>`issuer_rfc`: `rfc`<br>`customer_rfc`: `rfc`<br>`model_year`: `year`<br>`vin`: `vin`<br>`subtotal`: `amount`<br>`iva`: `amount`<br>`total`: `amount` | `amounts_sum` (subtotal, iva, total) |
 | `invoice_letter` | `contract_number`, `vin` | `vin`: `vin`<br>`letter_date`: `date`<br>`amount`: `amount`<br>`model_year`: `year` | - |
-| `insurance_policy` | `insurer`, `policy_number`, `coverage_start`, `coverage_end`, `vin` | `policy_number`: `non_empty`<br>`coverage_start`: `date`<br>`coverage_end`: `date`<br>`issue_date`: `date`<br>`rfc`: `rfc`<br>`postal_code`: `postal_code`<br>`model_year`: `year`<br>`vin`: `vin`<br>`net_premium`: `amount`<br>`policy_fee`: `amount`<br>`iva`: `amount`<br>`total_premium`: `amount` | `dates_in_order` (coverage_start, coverage_end) |
-| `tax_status_certificate` | `rfc`, `full_name` | `rfc`: `rfc`<br>`curp`: `curp`<br>`postal_code`: `postal_code`<br>`issue_date`: `date` | - |
+| `insurance_policy` | `insurer`, `policy_number`, `coverage_start`, `coverage_end`, `vin` | `insured_name`: `person_name`<br>`policy_number`: `non_empty`<br>`coverage_start`: `date`<br>`coverage_end`: `date`<br>`issue_date`: `date`<br>`rfc`: `rfc`<br>`postal_code`: `postal_code`<br>`model_year`: `year`<br>`vin`: `vin`<br>`net_premium`: `amount`<br>`policy_fee`: `amount`<br>`iva`: `amount`<br>`total_premium`: `amount` | `dates_in_order` (coverage_start, coverage_end) |
+| `tax_status_certificate` | `rfc`, `full_name` | `full_name`: `person_name`<br>`rfc`: `rfc`<br>`curp`: `curp`<br>`postal_code`: `postal_code`<br>`issue_date`: `date` | `rfc_curp` (rfc, curp) |
 | `credit_contract` | none yet | `quote_date`: `date`<br>`vehicle_year`: `year`<br>`vehicle_price`: `amount`<br>`down_payment`: `amount`<br>`amount_financed`: `amount`<br>`loan_term_months`: `regex:\d{1,3}`<br>`monthly_payment`: `amount` | - |
 
 `driver_license`, `proof_of_address` and `amortization_table` have no fields yet (PGZ-166); evidence-only types are not analyzed.
@@ -490,11 +490,12 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 | `amount` | decimal without `$`, `MXN`, `M.N.` or thousands separators |
 | `non_empty` | any non-blank value |
 | `sex` | `H`, `M` or `X` (also `HOMBRE` / `MUJER`) |
+| `person_name` | letters (accents, `Ñ`, `Ü`), spaces, `- . , &` and apostrophes (`'`, `’`, `‘`, `` ` ``, `´`); a digit or another symbol is `format`. A well-formed name stays `unverified` (the format does not prove it was read right). The punctuation of a legal entity name (`PEGAZZO, S.A. DE C.V.`) is accepted |
 | `regex:<pattern>` | the compact value (upper case, no spaces, hyphens or dots) matches the pattern |
 
 **Look-alike correction**: when a `curp` or `rfc` fails, or when a `vin` or `clabe` has a character its format does not allow (an `I`, `O` or `Q` in a VIN, a letter in a CLABE), every single-character swap of `1/I`, `0/O`, `5/S`, `8/B`, `2/Z` is tried, only where the format allows the other class (a digit position never gets a letter). The value is `corrected` only if exactly one candidate passes; otherwise the field keeps its failure.
 
-**Consistency checks**: `curp_birth_date`, `curp_sex`, `elector_key_birth_date`, `elector_key_sex`, `amounts_sum` (`subtotal + iva = total`, tolerance `AMOUNT_TOLERANCE` = 1.00) and `dates_in_order`. They run only when all their fields `pass` or are `corrected`. In level 2, a failing check that includes a key field rejects the document (`validation_failed`): a birth date or sex that contradicts the CURP of an INE, reversed coverage dates of a policy. A check without key fields can name a `distrust` field, the value without a check digit (`total` of `amounts_sum` in the invoice): when the check fails, that field becomes `fail` with the check reason, so it is neither prefilled nor cross-checked.
+**Consistency checks**: `curp_birth_date`, `curp_sex`, `elector_key_birth_date`, `elector_key_sex`, `amounts_sum` (`subtotal + iva = total`, tolerance `AMOUNT_TOLERANCE` = 1.00), `dates_in_order`, `birth_before_issue_year` (the birth year is before the four-digit issue year) and `rfc_curp` (a 13-character person RFC encodes the same `YYMMDD` as the CURP; a 12-character legal entity RFC and the generic `XAXX010101000` / `XEXX010101000` are not compared). They run only when all their fields `pass` or are `corrected`. In level 2, a failing check that includes a key field rejects the document (`validation_failed`): a birth date or sex that contradicts the CURP of an INE, reversed coverage dates of a policy. A check without key fields can name a `distrust` field, the value without a check digit (`total` of `amounts_sum` in the invoice): when the check fails, that field becomes `fail` with the check reason, so it is neither prefilled nor cross-checked.
 
 ### Reason codes
 
@@ -597,10 +598,12 @@ Declared in `validation.cross_checks`. A clear difference turns the field into `
 | `ine` | `full_name` | `name` | `driver_license.full_name`, entity `name` + `surnames` |
 | `tax_status_certificate` | `curp` | `code` | `ine.curp`, entity `curp` |
 | `tax_status_certificate` | `curp` | `curp_birth_date` | `ine.date_of_birth`, entity `birth_date` |
+| `tax_status_certificate` | `rfc` | `rfc_birth_date` | `ine.date_of_birth`, entity `birth_date` |
 
 - `code`: compact values. Fields of `ValidationConfig.LONG_FIELD_MIN_LENGTH` (10) or more characters are close with a matching ratio ≥ `LONG_FIELD_MIN_RATIO` (0.9); shorter fields are close with at most `SHORT_FIELD_MAX_DIFF` (1) edit, only if another key field of the document matches a reference exactly.
 - `name`: upper case, no accents or punctuation, any word order, `MA.` / `GPE.` / `FCO.` expanded; an initial (`J.`) matching a name is close; otherwise close with a ratio ≥ 0.9.
 - `curp_birth_date`: the birth date encoded in the CURP against an ISO date.
+- `rfc_birth_date`: the `YYMMDD` of a 13-character person RFC against an ISO date. A legal entity or generic RFC is `NOT_COMPARABLE`: that outcome is ignored.
 
 ### Expiry date
 
@@ -608,7 +611,9 @@ For `has_expiry` types, the normalized value of `expiry_field` (`YYYY-MM-DD`; an
 
 ### Warning codes
 
-Warnings are returned only for acceptable documents, and only when there is something to do in the form. Each warning has `code`, the extracted `field` and `form_fields`, the form fields it fills, so the frontend shows it on the right input. `ValidationWarningCode` (`app/enum/document.py`): `field_failed` (with the `reason`, only for fields that fill the form), `field_unverified` (a prefilled value without a rule, editable for `ADMIN`), `insurer_not_in_catalog`, `insurer_ambiguous`. The user-facing text is built by the frontend.
+Warnings are returned only for acceptable documents, and only when there is something to do in the form. Each warning has `code`, the extracted `field` and `form_fields`, the form fields it fills, so the frontend shows it on the right input. `ValidationWarningCode` (`app/enum/document.py`): `field_failed` (with the `reason`, only for fields that fill the form), `field_unverified` (a prefilled value no rule can verify, editable for `ADMIN`), `insurer_not_in_catalog`, `insurer_ambiguous`, `name_initials_mismatch` (see below). The user-facing text is built by the frontend.
+
+**Name initials** (`validation.name_initials`, INE only; `initials.py`): CURP positions 1, 3 and 4 against the initials of `first_surname`, `second_surname` and `given_name`. Particles (`DE`, `LA`, `DEL`, `MC`...) are skipped, `MARÍA` / `JOSÉ` give way to the next given name and `Ñ` counts as `X`. Position 2 (inner vowel, changed by the inconvenient-words rule) is not compared, nor position 3 without a second surname. The RENAPO rules have many exceptions, so a mismatch is only the `name_initials_mismatch` warning on `curp`: it never changes a field check nor the acceptance. It runs only when the CURP, first surname and given name have usable values.
 
 ---
 

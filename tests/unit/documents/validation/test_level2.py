@@ -180,6 +180,33 @@ class TestCirculationCard:
         assert _validate({**CIRCULATION_CARD, "validity": "CONDICIONADA"}, "circulation_card", "car").expiry_date is None
 
 
+class TestCirculationCardOwnerIds:
+    """RFC and CURP of the owner are separate optional fields."""
+
+    def test_curp_printed_next_to_the_rfc_is_validated_and_not_prefilled(self):
+        fields = {**CIRCULATION_CARD, "rfc": "HEGG560427AB3", "curp": "HEGG560427MVZRRL04"}
+
+        result = _validate(fields, "circulation_card", "car")
+
+        assert result.acceptable
+        assert result.fields["curp"].check is FieldCheck.PASS
+        assert result.fields["rfc"].check is FieldCheck.PASS
+        assert "HEGG560427MVZRRL04" not in result.prefill.values()
+
+    def test_curp_read_into_the_rfc_fails_the_rfc_without_rejecting_the_card(self):
+        result = _validate({**CIRCULATION_CARD, "rfc": "HEGG560427MVZRRL04"}, "circulation_card", "car")
+
+        assert result.acceptable
+        assert result.fields["rfc"].reason is ValidationReason.LENGTH
+        assert _codes(result) == []
+
+    def test_wrong_curp_fails_only_its_field(self):
+        result = _validate({**CIRCULATION_CARD, "curp": "HEGG560427"}, "circulation_card", "car")
+
+        assert result.acceptable
+        assert result.fields["curp"].reason is ValidationReason.LENGTH
+
+
 class TestRejections:
     """Documents that are not acceptable get the 422 reason and no prefill."""
 
@@ -307,6 +334,38 @@ class TestIneAndLicence:
         assert result.expiry_date == "2033-12-31"
         assert _codes(result) == []
 
+    def test_given_name_with_a_digit_rejects_the_ine(self):
+        result = _validate({**INE, "given_name": "GL0RIA"}, "ine", "driver")
+
+        assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
+        assert result.rejected_fields == ["given_name"]
+
+    def test_second_surname_with_a_digit_is_warned_and_not_prefilled(self):
+        result = _validate({**INE, "second_surname": "GARC1A"}, "ine", "driver")
+
+        assert result.acceptable
+        assert "surnames" not in result.prefill
+        assert [(w.code, w.field, w.reason, w.form_fields) for w in result.warnings if w.code is not UNVERIFIED] == [
+            (ValidationWarningCode.FIELD_FAILED, "second_surname", ValidationReason.FORMAT, ("surnames",)),
+        ]
+
+    def test_curp_that_does_not_match_the_name_initials_is_only_warned(self):
+        result = _validate({**INE, "given_name": "ANA"}, "ine", "driver")
+
+        assert result.acceptable
+        assert result.fields["curp"].check is FieldCheck.PASS
+        assert result.prefill["identification_number"] == "HEGG560427MVZRRL04"
+        assert [w.to_dict() for w in result.warnings if w.code is not UNVERIFIED] == [
+            {"code": "name_initials_mismatch", "field": "curp", "form_fields": ["identification_number"]},
+        ]
+
+    def test_birth_after_the_issue_year_does_not_reject_the_ine(self):
+        result = _validate({**INE, "issue_year": "1950"}, "ine", "driver")
+
+        assert result.acceptable
+        assert result.fields["date_of_birth"].check is FieldCheck.PASS
+        assert result.fields["issue_year"].check is FieldCheck.PASS
+
     def test_different_name_rejects_the_ine(self):
         result = _validate(INE, "ine", "driver", siblings=self._licence("GABRIELA FLORES RUIZ"))
 
@@ -404,8 +463,58 @@ class TestTaxStatusCertificate:
         result = _validate(TAX_STATUS_CERTIFICATE, "tax_status_certificate", "associate", siblings=siblings)
 
         assert result.rejection_reason is RejectionReason.CROSS_CHECK_CONFLICT
-        assert result.rejected_fields == ["curp"]
+        assert result.rejected_fields == ["curp", "rfc"]
         assert result.fields["curp"].reference_value == "1957-04-27"
+        assert result.fields["rfc"].reference_value == "1957-04-27"
+
+    def test_rfc_and_curp_with_the_same_birth_date_as_the_ine_are_accepted(self):
+        siblings = {"ine": validate_level1(_extraction(INE, "ine"), "ine")}
+
+        result = _validate(TAX_STATUS_CERTIFICATE, "tax_status_certificate", "associate", siblings=siblings)
+
+        assert result.acceptable is True
+
+    def test_rfc_with_another_birth_date_than_the_curp_is_rejected(self):
+        result = _validate(
+            {**TAX_STATUS_CERTIFICATE, "rfc": "HEGG650427AB2"},
+            "tax_status_certificate",
+            "associate",
+        )
+
+        assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
+        assert result.rejected_fields == ["rfc"]
+
+    def test_twelve_character_rfc_is_not_compared_with_the_birth_date(self):
+        siblings = {"ine": validate_level1(_extraction(INE, "ine"), "ine")}
+        legal_entity = {
+            **TAX_STATUS_CERTIFICATE,
+            "rfc": "CLV0602102I4",
+            "curp": "",
+            "full_name": "AUTOS DEL NORTE, S.A. DE C.V.",
+        }
+
+        result = _validate(legal_entity, "tax_status_certificate", "associate", siblings=siblings)
+
+        assert result.acceptable is True
+        assert result.fields["rfc"].check is FieldCheck.PASS
+
+    def test_full_name_with_a_digit_rejects_the_certificate(self):
+        result = _validate(
+            {**TAX_STATUS_CERTIFICATE, "full_name": "GRUPO 4 RUEDAS SA DE CV"},
+            "tax_status_certificate",
+            "associate",
+        )
+
+        assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
+        assert result.rejected_fields == ["full_name"]
+
+    def test_legal_entity_rfc_is_not_compared_with_the_birth_date(self):
+        siblings = {"ine": validate_level1(_extraction(INE, "ine"), "ine")}
+        legal_entity = {**TAX_STATUS_CERTIFICATE, "rfc": "XAXX010101000", "curp": ""}
+
+        result = _validate(legal_entity, "tax_status_certificate", "associate", siblings=siblings)
+
+        assert result.acceptable is True
 
 
 class TestContract:
