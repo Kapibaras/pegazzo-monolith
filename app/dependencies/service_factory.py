@@ -25,6 +25,26 @@ from app.services.document_analysis import AnalysisContext, entity_loader
 from .repository_factory import RepositoryFactory
 
 
+def build_document_analysis_service(
+    repository=Depends(RepositoryFactory.document_analysis_repository),
+    document_repository=Depends(RepositoryFactory.document_repository),
+    car_repository=Depends(RepositoryFactory.car_repository),
+    driver_repository=Depends(RepositoryFactory.driver_repository),
+    guarantor_repository=Depends(RepositoryFactory.guarantor_repository),
+    insurance_repository=Depends(RepositoryFactory.insurance_repository),
+    extractor=Depends(get_document_extractor),
+    quality_gate=Depends(get_quality_gate),
+) -> DocumentAnalysisService:
+    """Build the DocumentAnalysisService of a request; every repository shares the request session."""
+    context = AnalysisContext(
+        extractor=extractor,
+        quality_gate=quality_gate,
+        load_entity=entity_loader(car_repository, driver_repository, guarantor_repository),
+        insurer_catalog=lambda: [(insurer.id, insurer.name) for insurer in insurance_repository.list_all()],
+    )
+    return DocumentAnalysisService(repository, document_repository, context)
+
+
 class ServiceFactory:
     """Factory class to create service instances with dependency injection."""
 
@@ -103,14 +123,18 @@ class ServiceFactory:
         yield CarFolioService(car_repository, car_model_repository)
 
     @staticmethod
-    def car_service(repository=Depends(RepositoryFactory.car_repository)):
+    def car_service(
+        repository=Depends(RepositoryFactory.car_repository),
+        analysis_service=Depends(build_document_analysis_service),
+    ):
         """Provide an instance of CarService.
 
-        Args:repository (CarRepository): An instance of CarRepository, injected via FastAPI's Depends.
+        The car repository and the analysis service share the request session, so a registration section and the
+        promotion of its documents are one transaction.
 
-        Yields:CarService: An instance of CarService initialized with the provided repository.
+        Yields:CarService: An instance of CarService.
         """
-        yield CarService(repository)
+        yield CarService(repository, analysis_service)
 
     @staticmethod
     def document_service(repository=Depends(RepositoryFactory.document_repository)):
@@ -123,16 +147,7 @@ class ServiceFactory:
         yield DocumentService(repository)
 
     @staticmethod
-    def document_analysis_service(
-        repository=Depends(RepositoryFactory.document_analysis_repository),
-        document_repository=Depends(RepositoryFactory.document_repository),
-        car_repository=Depends(RepositoryFactory.car_repository),
-        driver_repository=Depends(RepositoryFactory.driver_repository),
-        guarantor_repository=Depends(RepositoryFactory.guarantor_repository),
-        insurance_repository=Depends(RepositoryFactory.insurance_repository),
-        extractor=Depends(get_document_extractor),
-        quality_gate=Depends(get_quality_gate),
-    ):
+    def document_analysis_service(service=Depends(build_document_analysis_service)):
         """Provide an instance of DocumentAnalysisService.
 
         All repositories receive the same request session (FastAPI caches ``get_db`` per request), so a promotion
@@ -141,13 +156,7 @@ class ServiceFactory:
 
         Yields:DocumentAnalysisService: An instance of DocumentAnalysisService.
         """
-        context = AnalysisContext(
-            extractor=extractor,
-            quality_gate=quality_gate,
-            load_entity=entity_loader(car_repository, driver_repository, guarantor_repository),
-            insurer_catalog=lambda: [(insurer.id, insurer.name) for insurer in insurance_repository.list_all()],
-        )
-        yield DocumentAnalysisService(repository, document_repository, context)
+        yield service
 
     @staticmethod
     def image_service(repository=Depends(RepositoryFactory.image_repository)):

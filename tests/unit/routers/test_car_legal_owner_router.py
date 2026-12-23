@@ -2,7 +2,8 @@
 
 import pytest
 
-from tests.unit.routers.test_car_router import BASE_PAYLOAD
+from tests.unit.routers.test_car_identity_router import identity_body
+from tests.unit.routers.test_car_router import seed_car
 
 ENDPOINT = "/pegazzo/management/cars"
 COMPANY_OWNER = {
@@ -11,27 +12,32 @@ COMPANY_OWNER = {
     "legalOwnerSurnames": None,
 }
 
+pytestmark = pytest.mark.usefixtures("promotion_storage")
+
 
 @pytest.fixture
 def person_car(authorized_client):
-    response = authorized_client.post(ENDPOINT, json=BASE_PAYLOAD)
-    assert response.status_code == 201
-    return response.json()["id"]
+    return seed_car(authorized_client)
+
+
+def _create(client, drop: tuple[str, ...] = (), **overrides):
+    body = {key: value for key, value in identity_body(client, **overrides).items() if key not in drop}
+    return client.post(ENDPOINT, json=body)
 
 
 class TestCreateCarLegalOwner:
     """POST /management/cars with each legal owner type."""
 
-    def test_owner_type_defaults_to_person(self, authorized_client):
-        response = authorized_client.post(ENDPOINT, json=BASE_PAYLOAD)
+    def test_person_owner_has_name_and_surnames(self, authorized_client):
+        response = _create(authorized_client)
 
         assert response.status_code == 201
         data = response.json()
         assert data["legalOwnerType"] == "PERSON"
-        assert data["legalOwnerSurnames"] == BASE_PAYLOAD["legalOwnerSurnames"]
+        assert data["legalOwnerSurnames"] == "García López"
 
     def test_company_owner_has_a_legal_name_and_no_surnames(self, authorized_client):
-        response = authorized_client.post(ENDPOINT, json={**BASE_PAYLOAD, **COMPANY_OWNER})
+        response = _create(authorized_client, **COMPANY_OWNER)
 
         assert response.status_code == 201
         data = response.json()
@@ -40,36 +46,28 @@ class TestCreateCarLegalOwner:
         assert data["legalOwnerSurnames"] is None
 
     def test_company_owner_without_the_surnames_key(self, authorized_client):
-        payload = {key: value for key, value in {**BASE_PAYLOAD, **COMPANY_OWNER}.items() if key != "legalOwnerSurnames"}
-
-        assert authorized_client.post(ENDPOINT, json=payload).status_code == 201
+        assert _create(authorized_client, drop=("legalOwnerSurnames",), **COMPANY_OWNER).status_code == 201
 
     def test_company_owner_with_surnames_is_rejected(self, authorized_client):
-        payload = {**BASE_PAYLOAD, **COMPANY_OWNER, "legalOwnerSurnames": "S.A. de C.V."}
-
-        response = authorized_client.post(ENDPOINT, json=payload)
+        response = _create(authorized_client, **{**COMPANY_OWNER, "legalOwnerSurnames": "S.A. de C.V."})
 
         assert response.status_code == 422
         assert "legalOwnerSurnames must be null when legalOwnerType is COMPANY" in response.text
 
     def test_person_owner_without_surnames_is_rejected(self, authorized_client):
-        payload = {key: value for key, value in BASE_PAYLOAD.items() if key != "legalOwnerSurnames"}
-
-        response = authorized_client.post(ENDPOINT, json=payload)
+        response = _create(authorized_client, drop=("legalOwnerSurnames",))
 
         assert response.status_code == 422
         assert "legalOwnerSurnames is required when legalOwnerType is PERSON" in response.text
 
     def test_unknown_owner_type_is_rejected(self, authorized_client):
-        response = authorized_client.post(ENDPOINT, json={**BASE_PAYLOAD, "legalOwnerType": "TRUST"})
+        response = _create(authorized_client, legalOwnerType="TRUST")
 
         assert response.status_code == 422
 
     @pytest.mark.parametrize(("length", "status_code"), [(150, 201), (151, 422)])
     def test_legal_name_length(self, authorized_client, length, status_code):
-        payload = {**BASE_PAYLOAD, **COMPANY_OWNER, "legalOwnerName": "A" * length}
-
-        assert authorized_client.post(ENDPOINT, json=payload).status_code == status_code
+        assert _create(authorized_client, **{**COMPANY_OWNER, "legalOwnerName": "A" * length}).status_code == status_code
 
 
 class TestUpdateCarLegalOwner:
@@ -94,7 +92,7 @@ class TestUpdateCarLegalOwner:
         }
 
     def test_company_to_person_requires_surnames(self, authorized_client):
-        car_id = authorized_client.post(ENDPOINT, json={**BASE_PAYLOAD, **COMPANY_OWNER}).json()["id"]
+        car_id = seed_car(authorized_client, COMPANY_OWNER)
 
         rejected = authorized_client.patch(f"{ENDPOINT}/{car_id}", json={"legalOwnerType": "PERSON"})
         accepted = authorized_client.patch(

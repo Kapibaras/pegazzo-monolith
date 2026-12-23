@@ -34,6 +34,13 @@ class LegalOwnerType(StrEnum):
     COMPANY = "COMPANY"
 
 
+class CarSectionStatus(StrEnum):
+    """Enum for the completeness of a registration section of a car."""
+
+    COMPLETE = "complete"
+    PENDING = "pending"
+
+
 class CarTransmission(StrEnum):
     """Enum for car transmission: manual, automatic and automatic CVT."""
 

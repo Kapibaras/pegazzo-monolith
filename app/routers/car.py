@@ -5,10 +5,10 @@ from app.dependencies import ServiceFactory, reject_unknown_query_params
 from app.enum.auth import Role
 from app.schemas.car import (
     CarDetailResponseSchema,
+    CarIdentitySchema,
     CarListQuerySchema,
     CarListResponseSchema,
     CarResponseSchema,
-    CarSchema,
     CarStatusUpdateSchema,
     CarUpdateSchema,
 )
@@ -98,18 +98,41 @@ def compute_car_folio(
     "",
     response_model=CarResponseSchema,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        400: {
+            "description": (
+                "Duplicated `id`, `vin` or `plate`; unknown associate; `section_document_required` (not exactly one "
+                "circulation card); and the promotion codes: `document_type_not_allowed`, `analysis_not_analyzed`, "
+                "`analysis_duplicated`, `manual_entry_not_allowed`, `analysis_file_missing`, `uploaded_file_mismatch`."
+            ),
+        },
+        403: {
+            "description": (
+                "`field_requires_owner`: an administrator sent a document-sourced value that differs from the one read "
+                "from the circulation card (or left a read value empty); `manual_entry_requires_owner`: an administrator "
+                "sent manualAnalysisIds."
+            ),
+        },
+        404: {"description": "`analysis_not_found`: unknown analysis, or created by another user."},
+        409: {"description": "`analysis_consumed` or `analysis_file_changed`."},
+    },
 )
 def create_car(
-    body: CarSchema = Body(..., description="Car data"),
+    body: CarIdentitySchema = Body(..., description="Identity section: the circulation card data and its documents"),
     service: CarService = Depends(ServiceFactory.car_service),
-    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+    user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
 ) -> CarResponseSchema:
-    """Register a new car with status AVAILABLE.
+    """Register a car by its identity section, with status AVAILABLE.
 
-    The color must be one of the finite list and is stored with its canonical spelling. The financing
-    contract number is dropped when the car is liquidated. Tires are not part of this request.
+    Requires exactly one circulation card: an `analyzed` analysis in `analysisIds`, or, for an owner only, a
+    failed or rejected one in `manualAnalysisIds` with the data typed by hand. Plates can be attached as evidence
+    (uploaded, no analysis). The car and its documents are saved in one transaction: if any step fails nothing is
+    saved. `documents[].expiryDate` sets the expiry of a document; when omitted, the one read is kept.
+
+    The invoice, financing, battery and tires are saved later by their sections; `GET /{car_id}` returns
+    `sections` with the completeness of each one.
     """
-    return service.create_car(data=body)
+    return service.create_identity(data=body, caller=user)
 
 
 @router.patch(

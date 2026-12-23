@@ -4,7 +4,7 @@ import pytest
 
 from app.models.car import Car
 from tests.unit.routers.test_car_insurance_policy_router import COLLECTION, ITEM, _body
-from tests.unit.routers.test_car_router import BASE_PAYLOAD
+from tests.unit.routers.test_car_router import BASE_PAYLOAD, seed_car
 
 CARS = "/pegazzo/management/cars"
 DRIVERS = "/pegazzo/management/drivers"
@@ -29,16 +29,12 @@ def _assert_requires_owner(response, *fields: str):
 
 @pytest.fixture
 def car_id(authorized_client):
-    response = authorized_client.post(CARS, json=BASE_PAYLOAD)
-    assert response.status_code == 201
-    return response.json()["id"]
+    return seed_car(authorized_client)
 
 
 @pytest.fixture
 def financed_car_id(authorized_client):
-    response = authorized_client.post(CARS, json=FINANCED_PAYLOAD)
-    assert response.status_code == 201
-    return response.json()["id"]
+    return seed_car(authorized_client, FINANCED_PAYLOAD)
 
 
 @pytest.fixture
@@ -92,7 +88,7 @@ class TestCarProtectedFields:
 
     def test_admin_sending_the_vin_of_another_car_gets_403_not_400(self, car_id, authorized_client, admin_authorized_client):
         other = {**BASE_PAYLOAD, "id": "CAR-002", "vin": "2HGBH41JXMN109187", "plate": "XYZ-9999"}
-        assert authorized_client.post(CARS, json=other).status_code == 201
+        seed_car(authorized_client, other)
 
         response = admin_authorized_client.patch(f"{CARS}/{car_id}", json={"vin": other["vin"]})
         _assert_requires_owner(response, "vin")

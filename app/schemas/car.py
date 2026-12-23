@@ -2,12 +2,20 @@ import datetime
 import math
 from decimal import Decimal
 from typing import Annotated, Any
+from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
 from app.enum.balance import SortOrder
-from app.enum.crm import CarSortBy, CarStatus, CarTransmission, DocumentExpiryStatus, LegalOwnerType
+from app.enum.crm import (
+    CarSectionStatus,
+    CarSortBy,
+    CarStatus,
+    CarTransmission,
+    DocumentExpiryStatus,
+    LegalOwnerType,
+)
 from app.schemas.car_insurance_policy import CarInsurancePolicySchema
 from app.schemas.types import RequestUTCDatetime
 from app.utils.car import CAR_COLORS, canonical_car_color, legal_owner_error, normalize_agency_color
@@ -39,20 +47,28 @@ _LEGAL_OWNER_TYPE_DESCRIPTION = "PERSON (name and surnames) or COMPANY (legal na
 _LEGAL_OWNER_NAME_DESCRIPTION = "Given name(s) of a PERSON, or the whole legal name of a COMPANY with its legal form"
 
 
-class CarSchema(BaseModel):
-    """Schema for creating a car."""
+class SectionDocumentSchema(BaseModel):
+    """Data confirmed for one document of a section that the document itself does not hold in its fields."""
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    # Identity
-    id: str = Field(..., min_length=1, max_length=30, description="Unique car identifier (internal folio)")
+    analysis_id: UUID = Field(..., description="One of analysisIds or manualAnalysisIds")
+    expiry_date: RequestUTCDatetime | None = Field(
+        default=None,
+        description="Expiry date confirmed or typed in the form; when omitted, the one read from the document is kept",
+    )
+
+
+class CarIdentitySchema(BaseModel):
+    """Identity section of a car: the data of its circulation card. Creates the car."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    id: str = Field(..., min_length=1, max_length=30, description="Internal folio, computed with POST /management/cars/folio")
     make: str = Field(..., min_length=1, max_length=50)
     model: str = Field(..., min_length=1, max_length=50)
     year: str = Field(..., min_length=4, max_length=4)
     color: CarColor = Field(..., min_length=1, max_length=30, description=_COLOR_DESCRIPTION)
-    agency_color: AgencyColor | None = Field(default=None, min_length=1, max_length=30, description=_AGENCY_COLOR_DESCRIPTION)
-
-    # Technical
     vin: str = Field(..., min_length=1, max_length=17, description="Vehicle Identification Number (unique)")
     plate: str = Field(..., min_length=1, max_length=10, description="License plate (unique)")
     body_type: str = Field(..., min_length=1, max_length=30)
@@ -61,19 +77,8 @@ class CarSchema(BaseModel):
     engine_serial_number: str = Field(..., min_length=1, max_length=30)
     odometer: int = Field(..., ge=0)
     doors_number: int = Field(..., ge=1)
-    passengers_number: int = Field(..., ge=1)
-
-    # Registry / values
-    unit_billing_value: float = Field(..., ge=0)
-    bill_number: str = Field(..., min_length=1, max_length=30)
-
-    # Battery
-    battery_model: str = Field(..., min_length=1, max_length=20)
-    battery_serial_number: str = Field(..., min_length=1, max_length=30)
-    battery_date: RequestUTCDatetime
-
-    # Owner
-    legal_owner_type: LegalOwnerType = Field(default=LegalOwnerType.PERSON, description=_LEGAL_OWNER_TYPE_DESCRIPTION)
+    passengers_number: int | None = Field(default=None, ge=1, description="Optional: not every circulation card prints it")
+    legal_owner_type: LegalOwnerType = Field(..., description=_LEGAL_OWNER_TYPE_DESCRIPTION)
     legal_owner_name: str = Field(..., min_length=1, max_length=150, description=_LEGAL_OWNER_NAME_DESCRIPTION)
     legal_owner_surnames: str | None = Field(
         default=None,
@@ -81,54 +86,34 @@ class CarSchema(BaseModel):
         max_length=100,
         description="Required for a PERSON; must be null or absent for a COMPANY",
     )
-
-    # Financing
-    is_financed_liquidated: bool = Field(..., description="True if the financing is fully paid off")
-    financing_agency: str | None = Field(default=None, min_length=1, max_length=100)
-    financing_purchase_date: datetime.date | None = Field(default=None)
-    financing_term_months: int | None = Field(default=None, ge=1)
-    financing_remaining_amount: Decimal | None = Field(default=None, ge=0)
-    financing_contract_number: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=50,
-        description="Optional; cleared when isFinancedLiquidated is true",
+    associate_id: int = Field(..., description="Associate of the car; the folio depends on it")
+    notes: str | None = Field(default=None, min_length=1, max_length=1000)
+    analysis_ids: list[UUID] = Field(
+        default_factory=list,
+        description="Analyzed circulation card, and plates uploaded as evidence (no analysis)",
     )
-
-    # Optional
-    features: Any | None = Field(default=None)
-    details: Any | None = Field(default=None)
-
-    @model_validator(mode="after")
-    def check_financing_fields_required_when_not_liquidated(self) -> "CarSchema":
-        """Financing details are required when isFinancedLiquidated is false."""
-        if not self.is_financed_liquidated:
-            missing = [
-                f
-                for f in [
-                    "financing_agency",
-                    "financing_purchase_date",
-                    "financing_term_months",
-                    "financing_remaining_amount",
-                ]
-                if getattr(self, f) is None
-            ]
-            if missing:
-                raise ValueError(
-                    f"Required when isFinancedLiquidated is false: {', '.join(missing)}",
-                )
-        return self
+    manual_analysis_ids: list[UUID] = Field(
+        default_factory=list,
+        description="OWNER only: a circulation card whose analysis failed or was rejected, saved with the typed data",
+    )
+    documents: list[SectionDocumentSchema] = Field(default_factory=list, description="Expiry date per document")
 
     @model_validator(mode="after")
-    def check_legal_owner_fields(self) -> "CarSchema":
+    def check_legal_owner_fields(self) -> "CarIdentitySchema":
         """Require surnames for a person owner and reject them for a company owner."""
         message = legal_owner_error(self.legal_owner_type, self.legal_owner_surnames)
         if message:
             raise ValueError(message)
         return self
 
-    # Associate (optional)
-    associate_id: int | None = Field(default=None, description="FK to associate table")
+    @model_validator(mode="after")
+    def check_documents(self) -> "CarIdentitySchema":
+        """Accept data only for the analyses of this section, once each."""
+        sent = {*self.analysis_ids, *self.manual_analysis_ids}
+        ids = [document.analysis_id for document in self.documents]
+        if len(ids) != len(set(ids)) or not set(ids) <= sent:
+            raise ValueError("documents must name each analysis of analysisIds or manualAnalysisIds at most once")
+        return self
 
 
 # Nullable car columns: sending an explicit null in a PATCH clears them. Any other field cannot be null.
@@ -345,16 +330,16 @@ class CarResponseSchema(BaseModel):
     engine_serial_number: str
     odometer: int
     doors_number: int
-    passengers_number: int
-    unit_billing_value: float
-    bill_number: str
-    battery_model: str
-    battery_serial_number: str
-    battery_date: Any
+    passengers_number: int | None = None
+    unit_billing_value: float | None = None
+    bill_number: str | None = None
+    battery_model: str | None = None
+    battery_serial_number: str | None = None
+    battery_date: Any | None = None
     legal_owner_type: LegalOwnerType
     legal_owner_name: str
     legal_owner_surnames: str | None = None
-    is_financed_liquidated: bool
+    is_financed_liquidated: bool | None = None
     financing_agency: str | None = None
     financing_purchase_date: Any | None = None
     financing_term_months: int | None = None
@@ -406,6 +391,16 @@ class DocumentDetailSchema(BaseModel):
     expiry_status: DocumentExpiryStatus | None = None
 
 
+class CarSectionsSchema(BaseModel):
+    """Completeness of each registration section of a car."""
+
+    identity: CarSectionStatus = Field(..., description="complete when the circulation card is saved")
+    invoice: CarSectionStatus = Field(..., description="pending until the invoice section exists (PGZ-211)")
+    policies: CarSectionStatus = Field(..., description="complete with at least one insurance policy")
+    technical: CarSectionStatus = Field(..., description="pending until the technical section exists (PGZ-211)")
+    photos: CarSectionStatus = Field(..., description="complete with an agency image or at least one photo")
+
+
 class CarDetailResponseSchema(BaseModel):
     """Full car detail response."""
 
@@ -425,16 +420,16 @@ class CarDetailResponseSchema(BaseModel):
     engine_serial_number: str
     odometer: int
     doors_number: int
-    passengers_number: int
-    unit_billing_value: float
-    bill_number: str
-    battery_model: str
-    battery_serial_number: str
-    battery_date: Any
+    passengers_number: int | None = None
+    unit_billing_value: float | None = None
+    bill_number: str | None = None
+    battery_model: str | None = None
+    battery_serial_number: str | None = None
+    battery_date: Any | None = None
     legal_owner_type: LegalOwnerType
     legal_owner_name: str
     legal_owner_surnames: str | None = None
-    is_financed_liquidated: bool
+    is_financed_liquidated: bool | None = None
     financing_agency: str | None = None
     financing_purchase_date: Any | None = None
     financing_term_months: int | None = None
@@ -454,3 +449,4 @@ class CarDetailResponseSchema(BaseModel):
     associate: AssociateDetailSchema | None = None
     documents: list[DocumentDetailSchema] = Field(default_factory=list)
     assigned_driver: AssignedDriverSchema | None = None
+    sections: CarSectionsSchema

@@ -3,6 +3,10 @@ from unittest.mock import patch
 
 import pytest
 
+from app.enum.crm import CarStatus
+from app.models.car import Car
+from app.schemas.car import CarUpdateSchema
+
 
 def _future_date(days: int = 365) -> str:
     return (datetime.now(UTC) + timedelta(days=days)).isoformat()
@@ -32,102 +36,27 @@ BASE_PAYLOAD = {
     "batteryModel": "BattX",
     "batterySerialNumber": "BATT123",
     "batteryDate": _future_date(30),
+    "legalOwnerType": "PERSON",
     "legalOwnerName": "Juan",
     "legalOwnerSurnames": "García López",
     "isFinancedLiquidated": True,
 }
 
 
+def seed_car(client, payload: dict | None = None) -> str:
+    """Store a car with every section filled, as cars created before the sectioned registration."""
+    data = {**BASE_PAYLOAD, **(payload or {})}
+    fields = CarUpdateSchema(**{k: v for k, v in data.items() if k not in ("id", "associateId")}).model_dump(exclude_unset=True)
+    fields.setdefault("features", {})
+    fields.setdefault("details", {})
+    car = Car(id=data["id"], status=data.get("status", CarStatus.AVAILABLE), **fields)
+    car.associate = [a for a in client.car_repo.associates if a.id == data.get("associateId")]
+    client.car_repo.cars.append(car)
+    return car.id
+
+
 class TestCarRouter:
     """Tests for the car management endpoints."""
-
-    # -------------------------------------------------------------------------
-    # POST /management/cars
-    # -------------------------------------------------------------------------
-
-    def test_create_car_success(self, authorized_client):
-        response = authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
-
-        assert response.status_code == 201
-        data = response.json()
-        assert data["id"] == "CAR-001"
-        assert data["make"] == "Toyota"
-        assert data["vin"] == "1HGBH41JXMN109186"
-        assert data["plate"] == "ABC-1234"
-        assert data["status"] == "AVAILABLE"
-
-    def test_create_car_ignores_client_status(self, authorized_client):
-        response = authorized_client.post("/pegazzo/management/cars", json={**BASE_PAYLOAD, "status": "RENTED"})
-
-        assert response.status_code == 201
-        assert response.json()["status"] == "AVAILABLE"
-
-    def test_create_car_with_associate(self, authorized_client):
-        payload = {**BASE_PAYLOAD, "associateId": 1}
-        response = authorized_client.post("/pegazzo/management/cars", json=payload)
-        assert response.status_code == 201
-
-    def test_create_car_with_computed_folio_as_id(self, authorized_client):
-        """The folio (e.g. US-GF-MZ2(TA)-01) is longer than 15 chars and must be accepted as the car id."""
-        folio = "US-GDR-MZ2(TA)-07"
-        response = authorized_client.post("/pegazzo/management/cars", json={**BASE_PAYLOAD, "id": folio})
-
-        assert response.status_code == 201
-        assert response.json()["id"] == folio
-
-    def test_create_car_id_too_long(self, authorized_client):
-        response = authorized_client.post("/pegazzo/management/cars", json={**BASE_PAYLOAD, "id": "X" * 31})
-
-        assert response.status_code == 422
-
-    def test_create_car_duplicate_id(self, authorized_client):
-        authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
-
-        response = authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
-        assert response.status_code == 400
-        assert "CAR-001" in response.json()["detail"]
-
-    def test_create_car_duplicate_vin(self, authorized_client):
-        authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
-
-        payload = {**BASE_PAYLOAD, "id": "CAR-002", "plate": "XYZ-9999"}
-        response = authorized_client.post("/pegazzo/management/cars", json=payload)
-        assert response.status_code == 400
-        assert "1HGBH41JXMN109186" in response.json()["detail"]
-
-    def test_create_car_duplicate_plate(self, authorized_client):
-        authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
-
-        payload = {**BASE_PAYLOAD, "id": "CAR-002", "vin": "2HGBH41JXMN999999"}
-        response = authorized_client.post("/pegazzo/management/cars", json=payload)
-        assert response.status_code == 400
-        assert "ABC-1234" in response.json()["detail"]
-
-    def test_create_car_without_policy_ignores_former_policy_fields(self, authorized_client):
-        payload = {**BASE_PAYLOAD, "insuranceProviderId": 9999, "policyNumber": "POL-001", "policyExpirationDate": _past_date()}
-        response = authorized_client.post("/pegazzo/management/cars", json=payload)
-
-        assert response.status_code == 201
-        assert "policyNumber" not in response.json()
-        assert "insuranceProviderId" not in response.json()
-
-    def test_create_car_nonexistent_associate(self, authorized_client):
-        payload = {**BASE_PAYLOAD, "associateId": 9999}
-        response = authorized_client.post("/pegazzo/management/cars", json=payload)
-        assert response.status_code == 400
-        assert "9999" in response.json()["detail"]
-
-    def test_create_car_unauthenticated(self, client):
-        response = client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
-        assert response.status_code == 401
-
-    def test_create_car_employee_forbidden(self, authorized_client):
-        """Employee role should not be allowed to create cars."""
-
-    def test_create_car_missing_required_field(self, authorized_client):
-        payload = {k: v for k, v in BASE_PAYLOAD.items() if k != "vin"}
-        response = authorized_client.post("/pegazzo/management/cars", json=payload)
-        assert response.status_code == 422
 
     # -------------------------------------------------------------------------
     # GET /management/cars
@@ -142,7 +71,7 @@ class TestCarRouter:
         assert data["pagination"]["totalPages"] == 0
 
     def test_list_cars_returns_summary_fields(self, authorized_client):
-        authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
+        seed_car(authorized_client, BASE_PAYLOAD)
 
         response = authorized_client.get("/pegazzo/management/cars")
         assert response.status_code == 200
@@ -166,7 +95,7 @@ class TestCarRouter:
                 "vin": f"VIN0000000000000{i}",
                 "plate": f"PLATE-00{i}",
             }
-            authorized_client.post("/pegazzo/management/cars", json=payload)
+            seed_car(authorized_client, payload)
 
         response = authorized_client.get("/pegazzo/management/cars?page=1&limit=2")
         assert response.status_code == 200
@@ -179,10 +108,10 @@ class TestCarRouter:
         assert len(response2.json()["cars"]) == 1
 
     def test_list_cars_filter_by_status(self, authorized_client):
-        authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
+        seed_car(authorized_client, BASE_PAYLOAD)
         authorized_client.patch("/pegazzo/management/cars/CAR-001/status", json={"status": "RENTED"})
         payload2 = {**BASE_PAYLOAD, "id": "CAR-002", "vin": "VIN00000000000002", "plate": "PLT-002"}
-        authorized_client.post("/pegazzo/management/cars", json=payload2)
+        seed_car(authorized_client, payload2)
 
         response = authorized_client.get("/pegazzo/management/cars?status=RENTED")
         assert response.status_code == 200
@@ -193,21 +122,21 @@ class TestCarRouter:
 
     def test_list_cars_search_by_plate_not_matched(self, authorized_client):
         """Plate is no longer a search field — searching by plate returns no results."""
-        authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
+        seed_car(authorized_client, BASE_PAYLOAD)
 
         response = authorized_client.get("/pegazzo/management/cars?search=ABC-1234")
         assert response.status_code == 200
         assert len(response.json()["cars"]) == 0
 
     def test_list_cars_search_by_make(self, authorized_client):
-        authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
+        seed_car(authorized_client, BASE_PAYLOAD)
 
         response = authorized_client.get("/pegazzo/management/cars?search=toyota")
         assert response.status_code == 200
         assert len(response.json()["cars"]) == 1
 
     def test_list_cars_search_no_match(self, authorized_client):
-        authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
+        seed_car(authorized_client, BASE_PAYLOAD)
 
         response = authorized_client.get("/pegazzo/management/cars?search=NOMATCH")
         assert response.status_code == 200
@@ -216,7 +145,7 @@ class TestCarRouter:
     def _create_cars_with_associate(self, client):
         for i, status in enumerate(["RENTED", "AVAILABLE", "RENTED"]):
             payload = {**BASE_PAYLOAD, "id": f"CAR-00{i + 1}", "vin": f"VIN0000000000000{i}", "plate": f"PLATE-00{i}"}
-            client.post("/pegazzo/management/cars", json=payload)
+            seed_car(client, payload)
             car = client.car_repo.get_by_id(f"CAR-00{i + 1}")
             car.status = status
             car.associate = [client.car_repo.associates[0]] if i < 2 else []
@@ -269,7 +198,7 @@ class TestCarRouter:
 
     def test_list_cars_archived_false_by_default(self, authorized_client):
         """Active cars are returned by default; archived cars are hidden."""
-        authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
+        seed_car(authorized_client, BASE_PAYLOAD)
         car = authorized_client.car_repo.get_by_id("CAR-001")
         car.status = "ARCHIVED"
         car.archived_at = datetime.now(UTC)
@@ -279,7 +208,7 @@ class TestCarRouter:
 
     def test_list_cars_archived_true(self, authorized_client):
         """Archived cars are returned when archived=true."""
-        authorized_client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
+        seed_car(authorized_client, BASE_PAYLOAD)
         car = authorized_client.car_repo.get_by_id("CAR-001")
         car.status = "ARCHIVED"
         car.archived_at = datetime.now(UTC)
@@ -296,7 +225,7 @@ class TestCarRouter:
                 "plate": f"PLT-{make}",
                 "make": make,
             }
-            authorized_client.post("/pegazzo/management/cars", json=payload)
+            seed_car(authorized_client, payload)
 
         response = authorized_client.get("/pegazzo/management/cars?sortBy=make&sortOrder=asc")
         assert response.status_code == 200
@@ -311,7 +240,7 @@ class TestCarRouter:
 
     def _create_car(self, client):
         """Create CAR-001 in the mock and return the Car instance."""
-        client.post("/pegazzo/management/cars", json=BASE_PAYLOAD)
+        seed_car(client, BASE_PAYLOAD)
         car = client.car_repo.get_by_id("CAR-001")
         car.associate = []
         return car

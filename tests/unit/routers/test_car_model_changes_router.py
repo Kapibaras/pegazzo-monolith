@@ -5,9 +5,12 @@ from unittest.mock import patch
 import pytest
 
 from app.models.car_tire import CarTire
-from tests.unit.routers.test_car_router import BASE_PAYLOAD
+from tests.unit.routers.test_car_identity_router import identity_body
+from tests.unit.routers.test_car_router import seed_car
 
 ENDPOINT = "/pegazzo/management/cars"
+
+pytestmark = pytest.mark.usefixtures("promotion_storage")
 
 FINANCED = {
     "isFinancedLiquidated": False,
@@ -20,14 +23,15 @@ FINANCED = {
 
 @pytest.fixture
 def created_car(authorized_client):
-    """Create CAR-001 through the API and return its id."""
-    response = authorized_client.post(ENDPOINT, json=BASE_PAYLOAD)
-    assert response.status_code == 201
-    return response.json()["id"]
+    return seed_car(authorized_client)
 
 
 def _create(client, **overrides):
-    return client.post(ENDPOINT, json={**BASE_PAYLOAD, **overrides})
+    return client.post(ENDPOINT, json=identity_body(client, **overrides))
+
+
+def _seed(client, **overrides) -> str:
+    return seed_car(client, overrides)
 
 
 def _detail(client, car_id: str) -> dict:
@@ -71,25 +75,19 @@ class TestCarColor:
 class TestAgencyColor:
     """Agency color normalized on save."""
 
-    def test_create_normalizes_agency_color(self, authorized_client):
-        response = _create(authorized_client, agencyColor="  gris   plata ")
-
-        assert response.status_code == 201
-        assert response.json()["agencyColor"] == "Gris Plata"
-
     def test_patch_normalizes_agency_color(self, authorized_client, created_car):
         response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"agencyColor": "ROJO cristal"})
 
         assert response.status_code == 200
         assert response.json()["agencyColor"] == "Rojo Cristal"
 
-    def test_blank_agency_color_is_rejected(self, authorized_client):
-        response = _create(authorized_client, agencyColor="   ")
+    def test_blank_agency_color_is_rejected(self, authorized_client, created_car):
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"agencyColor": "   "})
 
         assert response.status_code == 422
 
     def test_patch_null_clears_agency_color(self, authorized_client):
-        car_id = _create(authorized_client, agencyColor="Azul").json()["id"]
+        car_id = _seed(authorized_client, agencyColor="Azul")
 
         response = authorized_client.patch(f"{ENDPOINT}/{car_id}", json={"agencyColor": None})
 
@@ -133,32 +131,13 @@ class TestRemovedFields:
         data = response.json()
         for field in ("unitValue", "publicVehicleRegistry", "altaPublicVehicleRegistry", "tireSpecification"):
             assert field not in data
-        assert data["unitBillingValue"] == BASE_PAYLOAD["unitBillingValue"]
 
 
 class TestFinancingContractNumber:
     """Optional contract number, cleared when the car is liquidated."""
 
-    def test_stored_when_financed(self, authorized_client):
-        response = _create(authorized_client, **FINANCED, financingContractNumber="CTR-2024-001")
-
-        assert response.status_code == 201
-        assert response.json()["financingContractNumber"] == "CTR-2024-001"
-
-    def test_optional_when_financed(self, authorized_client):
-        response = _create(authorized_client, **FINANCED)
-
-        assert response.status_code == 201
-        assert response.json()["financingContractNumber"] is None
-
-    def test_dropped_when_created_liquidated(self, authorized_client):
-        response = _create(authorized_client, financingContractNumber="CTR-2024-001")
-
-        assert response.status_code == 201
-        assert response.json()["financingContractNumber"] is None
-
     def test_cleared_when_patch_liquidates_the_car(self, authorized_client):
-        car_id = _create(authorized_client, **FINANCED, financingContractNumber="CTR-2024-001").json()["id"]
+        car_id = _seed(authorized_client, **FINANCED, financingContractNumber="CTR-2024-001")
 
         response = authorized_client.patch(f"{ENDPOINT}/{car_id}", json={"isFinancedLiquidated": True})
 
@@ -172,7 +151,7 @@ class TestFinancingContractNumber:
         assert response.json()["financingContractNumber"] is None
 
     def test_patch_on_financed_car_updates_it(self, authorized_client):
-        car_id = _create(authorized_client, **FINANCED).json()["id"]
+        car_id = _seed(authorized_client, **FINANCED)
 
         response = authorized_client.patch(f"{ENDPOINT}/{car_id}", json={"financingContractNumber": "CTR-9"})
 
@@ -180,7 +159,11 @@ class TestFinancingContractNumber:
         assert response.json()["financingContractNumber"] == "CTR-9"
 
     def test_too_long_is_rejected(self, authorized_client):
-        assert _create(authorized_client, **FINANCED, financingContractNumber="X" * 51).status_code == 422
+        car_id = _seed(authorized_client, **FINANCED)
+
+        response = authorized_client.patch(f"{ENDPOINT}/{car_id}", json={"financingContractNumber": "X" * 51})
+
+        assert response.status_code == 422
 
 
 class TestStatuses:
@@ -221,7 +204,7 @@ class TestStatuses:
 
     def test_list_sorted_by_status(self, authorized_client):
         for i, status in enumerate(["RENTED", "AVAILABLE", "IN_REPAIR"]):
-            car_id = _create(authorized_client, id=f"CAR-00{i}", vin=f"VIN0000000000000{i}", plate=f"PLT-00{i}").json()["id"]
+            car_id = _seed(authorized_client, id=f"CAR-00{i}", vin=f"VIN0000000000000{i}", plate=f"PLT-00{i}")
             authorized_client.patch(f"{ENDPOINT}/{car_id}/status", json={"status": status})
 
         response = authorized_client.get(ENDPOINT, params={"sortBy": "status", "sortOrder": "asc"})
@@ -253,7 +236,7 @@ class TestTiresAndNotes:
         assert data["notes"] is None
 
     def test_detail_exposes_notes_from_details(self, authorized_client):
-        car_id = _create(authorized_client, details={"notes": "Golpe en defensa trasera"}).json()["id"]
+        car_id = _seed(authorized_client, details={"notes": "Golpe en defensa trasera"})
 
         data = _detail(authorized_client, car_id)
 
@@ -261,10 +244,9 @@ class TestTiresAndNotes:
         assert data["details"] == {"notes": "Golpe en defensa trasera"}
 
     def test_non_string_notes_are_ignored(self, authorized_client):
-        response = _create(authorized_client, details={"notes": 123})
+        car_id = _seed(authorized_client, details={"notes": 123})
 
-        assert response.status_code == 201
-        data = _detail(authorized_client, response.json()["id"])
+        data = _detail(authorized_client, car_id)
         assert data["notes"] is None
         assert data["details"] == {"notes": 123}
 
@@ -276,7 +258,7 @@ class TestTiresAndNotes:
         assert response.json()["tires"] == []
 
     def test_detail_includes_new_fields(self, authorized_client):
-        car_id = _create(authorized_client, **FINANCED, financingContractNumber="CTR-1", agencyColor="azul").json()["id"]
+        car_id = _seed(authorized_client, **FINANCED, financingContractNumber="CTR-1", agencyColor="azul")
 
         data = _detail(authorized_client, car_id)
 

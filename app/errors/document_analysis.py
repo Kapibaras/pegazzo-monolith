@@ -149,6 +149,17 @@ class ManualEntryNotAllowedException(PegazzoException):
         )
 
 
+class SectionDocumentRequiredException(PegazzoException):
+    """Raised when a section is saved without exactly one document of a required type."""
+
+    def __init__(self, doc_type: str, section: str):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"The {section} section requires exactly one '{doc_type}' document",
+            code="section_document_required",
+        )
+
+
 class DeclaredTypeMismatchException(PegazzoException):
     """Raised when the analysis request declares another type than the upload."""
 
