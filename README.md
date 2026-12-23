@@ -181,7 +181,8 @@ Document analysis calls Gemini **synchronously inside the API request** (no Cele
 | Variable | Purpose | Default | Secret | Where it is configured |
 |---|---|---|---|---|
 | `GOOGLE_API_KEY` | Google AI Studio API key for Gemini | — (required outside `LOCAL`) | **Yes** | Local `.env` · Dokploy dev/staging/prod → **API service** |
-| `GEMINI_MODEL` | Gemini model used for extraction | `gemini-3.6-flash` | No | Local `.env` · Dokploy → API service |
+| `GEMINI_MODEL` | Gemini model used for extraction | `gemini-3.8-flash` | No | Local `.env` · Dokploy → API service |
+| `GEMINI_THINKING_LEVEL` | Thinking level sent on every extraction call (`low`, `medium`, `high`) | `low` | No | Local `.env` · Dokploy → API service |
 | `GEMINI_TIMEOUT_SECONDS` | Timeout for a single provider call (at least 10: the provider rejects shorter deadlines) | `30` | No | Local `.env` · Dokploy → API service |
 | `AI_RETRY_BUDGET_SECONDS` | Total time for every attempt of one analysis, waits included (must be `>= GEMINI_TIMEOUT_SECONDS`) | `55` | No | Local `.env` · Dokploy → API service |
 | `AI_MAX_CONCURRENT_CALLS` | Provider calls running at the same time per process; waiting for a slot counts toward the budget | `4` | No | Local `.env` · Dokploy → API service |
@@ -462,7 +463,7 @@ RUN_GEMINI_INTEGRATION=1 GEMINI_SAMPLE_TYPE=ine GEMINI_SAMPLE_FILES="front.jpg;b
 
 ### Legal owner (`LegalOwnerType`)
 
-`legal_owner_type` is `PERSON` or `COMPANY` (PGZ-207). A person has `legal_owner_name` (given names) and `legal_owner_surnames`; a company has only `legal_owner_name`, its whole legal name with the legal form (up to 150 characters), and `legal_owner_surnames` is `null`. `POST /management/cars` requires the type and answers `422` when the surnames do not fit it. `PATCH` validates the resulting car: changing to `COMPANY` needs `legalOwnerSurnames: null` in the same request, changing to `PERSON` needs surnames, otherwise `422` with code `legal_owner_invalid`. The `ck_car_legal_owner_surnames_by_type` constraint enforces the same rule in the database. The folio prefix `PG` still comes from `legalOwnerIsPegazzo` in the folio endpoint.
+`legal_owner_type` is `PERSON` or `COMPANY` (PGZ-207). A person has `legal_owner_name` (given names) and `legal_owner_surnames`; a company has only `legal_owner_name`, its whole legal name with the legal form (up to 150 characters), and `legal_owner_surnames` is `null`. `POST /management/cars` requires the type and answers `422` when the surnames do not fit it. `PATCH` validates the resulting car: changing to `COMPANY` needs `legalOwnerSurnames: null` in the same request, changing to `PERSON` needs surnames, and any change of type needs `legalOwnerName` in the same request, otherwise `422` with code `legal_owner_invalid`. An analysis stored before the owner type existed is still accepted when it is validated again, without the owner prefill. The `ck_car_legal_owner_surnames_by_type` constraint enforces the same rule in the database. The folio prefix `PG` still comes from `legalOwnerIsPegazzo` in the folio endpoint.
 
 ### Sectioned registration (PGZ-183)
 

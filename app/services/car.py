@@ -346,6 +346,10 @@ class CarService:
         if owner_error:
             raise CarLegalOwnerInvalidException(owner_error)
 
+        new_type = changes.get("legal_owner_type", car.legal_owner_type)
+        if new_type != car.legal_owner_type and "legal_owner_name" not in changes:
+            raise CarLegalOwnerInvalidException("legalOwnerName is required when legalOwnerType changes")
+
         if data.vin is not None and self.repository.get_by_vin(data.vin, exclude_id=car.id):
             raise CarVinAlreadyExistsException(data.vin)
 
