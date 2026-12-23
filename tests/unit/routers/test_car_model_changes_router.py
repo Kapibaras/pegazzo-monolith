@@ -134,21 +134,21 @@ class TestRemovedFields:
 
 
 class TestFinancingContractNumber:
-    """Optional contract number, cleared when the car is liquidated."""
+    """Optional contract number, kept as history when the car is liquidated."""
 
-    def test_cleared_when_patch_liquidates_the_car(self, authorized_client):
+    def test_kept_when_patch_liquidates_the_car(self, authorized_client):
         car_id = _seed(authorized_client, **FINANCED, financingContractNumber="CTR-2024-001")
 
         response = authorized_client.patch(f"{ENDPOINT}/{car_id}", json={"isFinancedLiquidated": True})
 
         assert response.status_code == 200
-        assert response.json()["financingContractNumber"] is None
+        assert response.json()["financingContractNumber"] == "CTR-2024-001"
 
-    def test_patch_on_liquidated_car_does_not_store_it(self, authorized_client, created_car):
+    def test_patch_on_liquidated_car_stores_it(self, authorized_client, created_car):
         response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"financingContractNumber": "CTR-9"})
 
         assert response.status_code == 200
-        assert response.json()["financingContractNumber"] is None
+        assert response.json()["financingContractNumber"] == "CTR-9"
 
     def test_patch_on_financed_car_updates_it(self, authorized_client):
         car_id = _seed(authorized_client, **FINANCED)

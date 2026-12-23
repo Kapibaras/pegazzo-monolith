@@ -6,10 +6,13 @@ from app.enum.auth import Role
 from app.schemas.car import (
     CarDetailResponseSchema,
     CarIdentitySchema,
+    CarInvoiceSectionSchema,
     CarListQuerySchema,
     CarListResponseSchema,
+    CarRegistrationRequirementsSchema,
     CarResponseSchema,
     CarStatusUpdateSchema,
+    CarTechnicalSectionSchema,
     CarUpdateSchema,
 )
 from app.schemas.car_folio import CarFolioRequestSchema, CarFolioResponseSchema
@@ -55,6 +58,22 @@ def list_cars(
     - **sortOrder**: asc or desc.
     """
     return service.list_cars(params)
+
+
+@router.get(
+    "/registration/requirements",
+    response_model=CarRegistrationRequirementsSchema,
+    status_code=status.HTTP_200_OK,
+)
+def get_registration_requirements(
+    service: CarService = Depends(ServiceFactory.car_service),
+    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+) -> CarRegistrationRequirementsSchema:
+    """Return the document types of the invoice section, required and optional, for `liquidated` and `financed`.
+
+    The same lists decide when `sections.invoice` of a car is complete.
+    """
+    return service.registration_requirements()
 
 
 @router.get("/{car_id}", response_model=CarDetailResponseSchema, status_code=status.HTTP_200_OK)
@@ -178,6 +197,72 @@ def update_car(
     incomplete; 422 if the body is empty or invalid.
     """
     return service.update_car(car_id, body, user_role=user.role)
+
+
+@router.put(
+    "/{car_id}/invoice",
+    response_model=CarDetailResponseSchema,
+    status_code=status.HTTP_200_OK,
+    responses={
+        400: {
+            "description": (
+                "`car_archived`; missing financing data of a financed car; `section_document_required` (a required "
+                "document missing, or two of the same type); `analysis_entity_mismatch` (an analysis made for another "
+                "entity or without one); and the promotion codes: `document_type_not_allowed`, `analysis_not_analyzed`, "
+                "`analysis_duplicated`, `manual_entry_not_allowed`, `analysis_file_missing`, `uploaded_file_mismatch`."
+            ),
+        },
+        403: {
+            "description": (
+                "`field_requires_owner`: an administrator sent a document-sourced value that differs from the one read, "
+                "left a read value empty, or changed a stored one without a new document; `manual_entry_requires_owner`."
+            ),
+        },
+        404: {"description": "Unknown or deleted car; `analysis_not_found`."},
+        409: {"description": "`analysis_consumed` or `analysis_file_changed`."},
+    },
+)
+def save_invoice_section(
+    car_id: str,
+    body: CarInvoiceSectionSchema = Body(..., description="Invoice and financing section and its documents"),
+    service: CarService = Depends(ServiceFactory.car_service),
+    user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+) -> CarDetailResponseSchema:
+    """Save the invoice and financing section of a car with its documents, in one transaction.
+
+    Documents (`GET /registration/requirements`): liquidated, the invoice; financed, the invoice letter and the
+    invoice without value, plus optionally the credit contract and the amortization table. Plates can be attached
+    as evidence. Each analysis must have been made for this car (`entityId`). A required document already linked
+    does not have to be sent again; a new one of the same type replaces it (plates accumulate).
+
+    A financed car requires the financing agency, purchase date, term and remaining amount. A liquidated car keeps
+    its financing data as history; the financing values sent are ignored. `unitBillingValue` is optional.
+
+    Returns the car detail with `sections`.
+    """
+    return service.save_invoice_section(car_id, body, caller=user)
+
+
+@router.put(
+    "/{car_id}/technical",
+    response_model=CarDetailResponseSchema,
+    status_code=status.HTTP_200_OK,
+    responses={
+        400: {"description": "`car_archived`."},
+        404: {"description": "Unknown or deleted car."},
+    },
+)
+def save_technical_section(
+    car_id: str,
+    body: CarTechnicalSectionSchema = Body(..., description="The four tires and the battery"),
+    service: CarService = Depends(ServiceFactory.car_service),
+    _user: AuthUser = Depends(RequiresAuth([Role.OWNER, Role.ADMIN])),
+) -> CarDetailResponseSchema:
+    """Save the technical section of a car: one tire per position (FL, FR, RL, RR) and the battery.
+
+    Saving it again replaces the tire data. Returns the car detail with `sections`.
+    """
+    return service.save_technical_section(car_id, body)
 
 
 @router.patch("/{car_id}/status", response_model=CarResponseSchema, status_code=status.HTTP_200_OK)

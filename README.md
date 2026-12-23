@@ -262,7 +262,7 @@ An `analysis_id` is only usable by the user who created it; another user gets `4
 
 ### Error codes
 
-Errors keep the `{ "detail": "..." }` shape and add a stable `code` the frontend can rely on: `document_type_not_allowed`, `too_many_files`, `unsupported_content_type`, `empty_file`, `file_too_large`, `analysis_not_found`, `analysis_consumed`, `analysis_not_analyzed`, `analysis_file_missing`, `analysis_file_changed`, `analysis_duplicated`, `manual_entry_requires_owner`, `manual_entry_not_allowed`, `uploaded_file_mismatch`, `section_document_required`. The analysis endpoint adds the codes listed in its section below.
+Errors keep the `{ "detail": "..." }` shape and add a stable `code` the frontend can rely on: `document_type_not_allowed`, `too_many_files`, `unsupported_content_type`, `empty_file`, `file_too_large`, `analysis_not_found`, `analysis_consumed`, `analysis_not_analyzed`, `analysis_file_missing`, `analysis_file_changed`, `analysis_duplicated`, `manual_entry_requires_owner`, `manual_entry_not_allowed`, `uploaded_file_mismatch`, `section_document_required`, `analysis_entity_mismatch`. The analysis endpoint adds the codes listed in its section below.
 
 ### Calling the promotion from a section endpoint
 
@@ -474,16 +474,27 @@ A car is registered section by section. `POST /management/cars` (`OWNER`, `ADMIN
 - Each document keeps the saved values next to what was read (`final` in `extracted_fields`). Its expiry date is the `expiryDate` sent for it, otherwise the one read from the card; for manual entry, the one typed.
 - An `ADMIN` can only send the document-sourced values the card read with a trusted check, and cannot leave them empty (`passengersNumber` included); otherwise `403 field_requires_owner`. Manual entry is `403 manual_entry_requires_owner`.
 
-The invoice, financing, battery and passengers columns are nullable since the identity section does not fill them (migration `d7a3e5c1b9f4`; its downgrade fails listing the cars that have them empty). The invoice / financing and technical sections are PGZ-211.
+The invoice, financing, battery and passengers columns are nullable since the identity section does not fill them (migration `d7a3e5c1b9f4`; its downgrade fails listing the cars that have them empty).
+
+`PUT /management/cars/{id}/invoice` (`OWNER`, `ADMIN`, PGZ-211) saves the invoice and financing section in one transaction with its documents:
+
+- Body: `isFinancedLiquidated` and `billNumber` (required), `unitBillingValue` (optional), `agencyColor`, the financing fields and `financingContractNumber`, and `analysisIds`, `manualAnalysisIds` (owner only) and `documents`.
+- Documents (`CarRegistrationConfig`, served by `GET /management/cars/registration/requirements`): liquidated → `invoice`; financed → `invoice_letter` and `invoice` (without value), plus optional `credit_contract` and `amortization_table`; `plates` as evidence in both. A required document already linked to the car does not have to be sent again; a missing one, or two of the same type, is `400 section_document_required`.
+- Each analyzed document must have been analyzed for this car (`entity_id`), otherwise `400 analysis_entity_mismatch`.
+- A new document of a type already linked replaces it: the old one is unlinked, deleted when nothing else references it, and its file is moved to `deleted/` after the commit. Plates accumulate.
+- Financed requires the agency, purchase date, term and remaining amount. Liquidated keeps the stored financing data as history (the financing values sent are ignored) and the financing documents stay linked.
+- An `ADMIN` sends the values read by the new documents (a read value cannot be left empty) and keeps the stored ones; an empty value can be filled unless a document linked to the car reads it (for example the term without a credit contract). Otherwise `403 field_requires_owner`.
+
+`PUT /management/cars/{id}/technical` (`OWNER`, `ADMIN`) saves one tire per position (`FL`, `FR`, `RL`, `RR`, updated in place) and the battery (`batteryModel`, `batterySerialNumber`, `batteryDate`, required). Both section endpoints lock the car row, answer `404` for an unknown or deleted car and `400 car_archived` for an archived one, and return the car detail with `sections`. `PATCH /management/cars/{id}` locks the car row too.
 
 `GET /management/cars/{id}` returns `sections` with `complete` or `pending` for each section:
 
 | Section | Complete when |
 |---|---|
 | `identity` | The car has a `circulation_card` document (cars created before PGZ-183 show `pending`) |
-| `invoice` | Always `pending` until PGZ-211 |
+| `invoice` | `isFinancedLiquidated` and `billNumber` set, the four financing fields when financed, and the required documents of the status linked |
 | `policies` | The car has at least one insurance policy |
-| `technical` | Always `pending` until PGZ-211 |
+| `technical` | Tires in the four positions and the battery fields set (cars created before PGZ-183 show `complete`; their empty tires are filled with the technical section) |
 | `photos` | The car has an agency image or photos |
 
 ### Colors
@@ -492,11 +503,11 @@ The invoice, financing, battery and passengers columns are nullable since the id
 
 ### Tires (`car_tire`)
 
-One row per position (`FL`, `FR`, `RL`, `RR`, unique per car) with `brand`, `mileage_km` (≥ 0) and `specification` (`185/65 R15`), all optional. Car responses return them as `tires`, sorted by position. They are captured by the technical section of the registration (PGZ-183), not by `POST` / `PATCH /management/cars`.
+One row per position (`FL`, `FR`, `RL`, `RR`, unique per car) with `brand`, `mileage_km` (≥ 0) and `specification` (`185/65 R15`), all optional. Car responses return them as `tires`, sorted by position. They are captured by the technical section (`PUT /management/cars/{id}/technical`), not by `POST` / `PATCH /management/cars`.
 
 ### Other fields
 
-- `financing_contract_number`: optional, cleared when `is_financed_liquidated` is true.
+- `financing_contract_number`: optional, kept as history when the car is liquidated (PGZ-211).
 - `notes`: read from `details.notes` and returned at the top level of the car responses.
 - `unit_value`, `public_vehicle_registry` and `alta_public_vehicle_registry` were removed; requests that still send them are accepted and the fields are ignored.
 

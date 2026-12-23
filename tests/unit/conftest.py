@@ -47,6 +47,7 @@ driver_repo_mock = DriverRepositoryMock()
 guarantor_repo_mock = GuarantorRepositoryMock()
 garage_repo_mock = GarageRepositoryMock()
 driver_repo_mock.guarantor_repo = guarantor_repo_mock
+car_repo_mock.document_repo = document_repo_mock
 image_repo_mock = ImageRepositoryMock()
 
 

@@ -39,7 +39,7 @@ from app.documents.validation import validate_level1
 from app.documents.validation.engine import FieldResult, Level1Result
 from app.documents.validation.level2 import validate_level2
 from app.documents.validation.mapping import document_values
-from app.documents.validation.protection import registration_fields_requiring_owner
+from app.documents.validation.protection import registration_fields_requiring_owner, section_fields_requiring_owner
 from app.enum.auth import Role
 from app.enum.crm import DocumentEntityType
 from app.enum.document import (
@@ -115,6 +115,14 @@ class PromotionResult:
 
 def _field_results(analysis: DocumentAnalysis) -> dict[str, FieldResult]:
     return {name: FieldResult.from_dict(data) for name, data in (analysis.extracted_fields or {}).items()}
+
+
+def _caller_results(analyses: Iterable[DocumentAnalysis], caller: AuthUser) -> list[tuple[str, dict[str, FieldResult]]]:
+    return [
+        (analysis.declared_type, _field_results(analysis))
+        for analysis in analyses
+        if analysis.status == AnalysisStatus.ANALYZED.value and analysis.created_by == caller.username
+    ]
 
 
 def section_final_values(
@@ -823,6 +831,59 @@ class DocumentAnalysisService:
         """Row-lock the analyses of a section until the caller's transaction ends; never commits."""
         return self.repository.get_many_for_update(analysis_ids)
 
+    def lock_validated_section_analyses(
+        self,
+        *,
+        entity_type: DocumentEntityType,
+        analysis_ids: list[uuid.UUID],
+        manual_analysis_ids: list[uuid.UUID],
+        allowed_types: set[str],
+        caller: AuthUser,
+    ) -> dict[uuid.UUID, DocumentAnalysis]:
+        """Row-lock the analyses of a section and check each one as the promotion will; never commits."""
+        manual_ids = set(manual_analysis_ids)
+        if manual_ids and caller.role != Role.OWNER:
+            raise ManualEntryRequiresOwnerException
+        requested = [*analysis_ids, *manual_analysis_ids]
+        seen: set[uuid.UUID] = set()
+        for analysis_id in requested:
+            if analysis_id in seen:
+                raise AnalysisDuplicatedException(analysis_id)
+            seen.add(analysis_id)
+        analyses = self.repository.get_many_for_update(requested)
+        for analysis_id in requested:
+            self._validate_for_promotion(
+                analyses.get(analysis_id),
+                analysis_id,
+                entity_type,
+                allowed_types,
+                caller,
+                manual=analysis_id in manual_ids,
+            )
+        return analyses
+
+    def section_fields_requiring_owner(
+        self,
+        entity_type: DocumentEntityType,
+        submitted: Mapping[str, Any],
+        analyses: Iterable[DocumentAnalysis],
+        caller: AuthUser,
+        stored: object,
+        linked_types: Iterable[str],
+    ) -> list[str]:
+        """Return the submitted document-sourced fields that only an owner may send when saving a section of *stored*."""
+        if caller.role == Role.OWNER:
+            return []
+        return section_fields_requiring_owner(
+            caller.role,
+            entity_type.value,
+            submitted,
+            _caller_results(analyses, caller),
+            stored,
+            linked_types,
+            self.context.insurer_catalog(),
+        )
+
     def fields_requiring_owner(
         self,
         entity_type: DocumentEntityType,
@@ -833,16 +894,11 @@ class DocumentAnalysisService:
         """Return the submitted document-sourced fields that only an owner may send, checked against the stored results."""
         if caller.role == Role.OWNER:
             return []
-        results = [
-            (analysis.declared_type, _field_results(analysis))
-            for analysis in analyses
-            if analysis.status == AnalysisStatus.ANALYZED.value and analysis.created_by == caller.username
-        ]
         return registration_fields_requiring_owner(
             caller.role,
             entity_type.value,
             submitted,
-            results,
+            _caller_results(analyses, caller),
             self.context.insurer_catalog(),
         )
 

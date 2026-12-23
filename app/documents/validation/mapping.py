@@ -63,6 +63,11 @@ def ai_sourced_form_fields(entity_type: str) -> frozenset[str]:
     )
 
 
+def mapped_form_fields(declared_type: str, entity_type: str) -> frozenset[str]:
+    """Return the form fields of *entity_type* that a document of *declared_type* fills."""
+    return frozenset((get_doc_type_spec(declared_type) or {}).get("form_mapping", {}).get(entity_type, {}))
+
+
 def is_prefillable(result: FieldResult) -> bool:
     """Prefill rule: a field with a value is prefilled unless it is in conflict or failed for a blocking reason."""
     if result.value is None or result.check is FieldCheck.CONFLICT:

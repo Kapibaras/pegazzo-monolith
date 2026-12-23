@@ -5,7 +5,13 @@ from enum import StrEnum
 from typing import Any
 
 from app.documents.validation.engine import TRUSTED_CHECKS, FieldResult
-from app.documents.validation.mapping import ai_sourced_form_fields, build_prefill, form_mapping, mapping_sources
+from app.documents.validation.mapping import (
+    ai_sourced_form_fields,
+    build_prefill,
+    form_mapping,
+    mapped_form_fields,
+    mapping_sources,
+)
 from app.documents.validation.normalizers import words
 from app.enum.auth import Role
 from app.enum.document import FieldCheck
@@ -140,6 +146,41 @@ def registration_fields_requiring_owner(
         if lock is FieldLock.BLOCKED and _is_empty(value):
             continue
         offending.append(form_field)
+    return offending
+
+
+def section_fields_requiring_owner(
+    user_role: str,
+    entity_type: str,
+    submitted: Mapping[str, Any],
+    analyses: Iterable[tuple[str, Mapping[str, FieldResult]]],
+    stored: object,
+    linked_types: Iterable[str],
+    insurer_catalog: Iterable[tuple[int, str]],
+) -> list[str]:
+    """Return the submitted document-sourced fields that only an owner may send when saving a section of a stored entity.
+
+    A field read by the new analyses follows the registration rules. Any other one must keep its stored value; when
+    nothing is stored it can be filled, unless a document already linked to the entity reads it. Owners may send any
+    value.
+    """
+    if user_role == Role.OWNER:
+        return []
+    analyses = list(analyses)
+    protected = ai_sourced_form_fields(entity_type)
+    locks = registration_locks(entity_type, analyses, insurer_catalog)
+    read_by_linked = frozenset().union(*(mapped_form_fields(doc_type, entity_type) for doc_type in linked_types))
+    new_values = {field: value for field, value in submitted.items() if field in locks}
+    offending = registration_fields_requiring_owner(user_role, entity_type, new_values, analyses, insurer_catalog)
+    for form_field, value in submitted.items():
+        if form_field not in protected or form_field in locks:
+            continue
+        current = getattr(stored, form_field, None)
+        if _is_empty(current):
+            if form_field in read_by_linked and not _is_empty(value):
+                offending.append(form_field)
+        elif not same_value(value, current):
+            offending.append(form_field)
     return offending
 
 

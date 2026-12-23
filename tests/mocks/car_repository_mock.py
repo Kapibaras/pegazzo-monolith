@@ -29,6 +29,8 @@ class CarRepositoryMock:
         self.history_car_ids: set[str] = set()
         self.hard_deleted_ids: list[str] = []
         self.pending_cars: list[Car] = []
+        self.document_repo = None
+        self.unlinked: list[tuple[str, int]] = []
 
     def reset(self):
         """Reset the mock state to its initial values."""
@@ -41,10 +43,33 @@ class CarRepositoryMock:
         self.history_car_ids = set()
         self.hard_deleted_ids = []
         self.pending_cars = []
+        self.unlinked = []
 
     def get_by_id(self, car_id: str) -> Car | None:
         """Return the car with the given ID, or None."""
         return next((c for c in self.cars if c.id == car_id), None)
+
+    def get_by_id_for_update(self, car_id: str) -> Car | None:
+        """Return the car with the given ID, or None."""
+        return self.get_by_id(car_id)
+
+    def unlink_car_document(self, car_id: str, document: Document) -> str | None:
+        """Unlink the document from the car and drop it, returning its key."""
+        self.unlinked.append((car_id, document.id))
+        self.car_documents[car_id] = [d for d in self.car_documents.get(car_id, []) if d.id != document.id]
+        if self.document_repo is not None:
+            self.document_repo.links = [
+                link
+                for link in self.document_repo.links
+                if not (link["entity_id"] == car_id and link["document_id"] == document.id)
+            ]
+            self.document_repo.documents = [d for d in self.document_repo.documents if d.id != document.id]
+        return document.url
+
+    def add_tire(self, tire: CarTire) -> None:
+        """Attach the tire to its car."""
+        car = self.get_by_id(tire.car_id)
+        car.tires.append(tire)
 
     def get_by_vin(self, vin: str, exclude_id: str | None = None) -> Car | None:
         """Return the car with the given VIN, or None."""
@@ -151,7 +176,11 @@ class CarRepositoryMock:
 
     def get_car_documents(self, car_id: str) -> list[Document]:
         """Return documents linked to the car."""
-        return self.car_documents.get(car_id, [])
+        documents = list(self.car_documents.get(car_id, []))
+        if self.document_repo is not None:
+            linked = {link["document_id"] for link in self.document_repo.links if link["entity_id"] == car_id}
+            documents += [d for d in self.document_repo.documents if d.id in linked and d not in documents]
+        return documents
 
     def get_car_tires(self, car_id: str) -> list[CarTire]:
         """Return the tires of the car ordered by position."""

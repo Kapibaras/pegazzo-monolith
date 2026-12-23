@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import Integer, func, select
 
+from app.database.base import Base
 from app.enum.balance import SortOrder
 from app.enum.crm import CarSortBy, CarStatus
 from app.errors.database import DBOperationError
@@ -36,6 +37,42 @@ class CarRepository(DBRepository):
     def get_by_id(self, car_id: str) -> Car | None:
         """Retrieve a car by id."""
         return self.db.query(Car).filter(Car.id == car_id).first()
+
+    def get_by_id_for_update(self, car_id: str) -> Car | None:
+        """Row-lock the car until the transaction ends and return its current state; never commits."""
+        return self.db.query(Car).filter(Car.id == car_id).populate_existing().with_for_update().first()
+
+    def unlink_car_document(self, car_id: str, document: Document) -> str | None:
+        """Unlink a document from the car and delete it when nothing else references it; never commits.
+
+        Returns the storage key of the deleted document, so the caller can move the file after committing.
+        """
+        self.db.execute(
+            car_document_table.delete().where(
+                car_document_table.c.car_id == car_id,
+                car_document_table.c.document_id == document.id,
+            ),
+        )
+        if self._document_is_referenced(document.id):
+            return None
+        self.db.delete(document)
+        return document.url
+
+    def _document_is_referenced(self, document_id: int) -> bool:
+        """Return True if any table still references the document."""
+        for table in Base.metadata.sorted_tables:
+            if table is Document.__table__:
+                continue
+            for foreign_key in table.foreign_keys:
+                if foreign_key.column.table is Document.__table__ and foreign_key.column.name == "id":
+                    query = select(foreign_key.parent).where(foreign_key.parent == document_id).limit(1)
+                    if self.db.execute(query).first() is not None:
+                        return True
+        return False
+
+    def add_tire(self, tire: CarTire) -> None:
+        """Add a tire to the session; never commits."""
+        self.db.add(tire)
 
     def get_by_vin(self, vin: str, exclude_id: str | None = None) -> Car | None:
         """Retrieve a car by VIN, optionally ignoring the car with `exclude_id`."""
