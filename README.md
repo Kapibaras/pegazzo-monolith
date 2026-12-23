@@ -181,7 +181,8 @@ Document analysis calls Gemini **synchronously inside the API request** (no Cele
 | Variable | Purpose | Default | Secret | Where it is configured |
 |---|---|---|---|---|
 | `GOOGLE_API_KEY` | Google AI Studio API key for Gemini | — (required outside `LOCAL`) | **Yes** | Local `.env` · Dokploy dev/staging/prod → **API service** |
-| `GEMINI_MODEL` | Gemini model used for extraction | `gemini-3.6-flash` | No | Local `.env` · Dokploy → API service |
+| `GEMINI_MODEL` | Gemini model used for extraction | `gemini-3.8-flash` | No | Local `.env` · Dokploy → API service |
+| `GEMINI_THINKING_LEVEL` | Thinking level sent on every extraction call (`low`, `medium`, `high`) | `low` | No | Local `.env` · Dokploy → API service |
 | `GEMINI_TIMEOUT_SECONDS` | Timeout for a single provider call (at least 10: the provider rejects shorter deadlines) | `30` | No | Local `.env` · Dokploy → API service |
 | `AI_RETRY_BUDGET_SECONDS` | Total time for every attempt of one analysis, waits included (must be `>= GEMINI_TIMEOUT_SECONDS`) | `55` | No | Local `.env` · Dokploy → API service |
 | `AI_MAX_CONCURRENT_CALLS` | Provider calls running at the same time per process; waiting for a slot counts toward the budget | `4` | No | Local `.env` · Dokploy → API service |
