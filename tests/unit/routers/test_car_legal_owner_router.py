@@ -106,6 +106,35 @@ class TestUpdateCarLegalOwner:
         assert rejected.json()["code"] == "legal_owner_invalid"
         assert accepted.status_code == 200
 
+    def test_company_to_person_without_the_given_name_is_rejected(self, authorized_client):
+        car_id = authorized_client.post(ENDPOINT, json={**BASE_PAYLOAD, **COMPANY_OWNER}).json()["id"]
+
+        response = authorized_client.patch(
+            f"{ENDPOINT}/{car_id}",
+            json={"legalOwnerType": "PERSON", "legalOwnerSurnames": "García"},
+        )
+
+        assert response.status_code == 422
+        assert response.json() == {
+            "detail": "legalOwnerName is required when legalOwnerType changes",
+            "code": "legal_owner_invalid",
+        }
+        assert authorized_client.get(f"{ENDPOINT}/{car_id}").json()["legalOwnerType"] == "COMPANY"
+
+    def test_person_to_company_without_the_legal_name_is_rejected(self, authorized_client, person_car):
+        response = authorized_client.patch(
+            f"{ENDPOINT}/{person_car}",
+            json={"legalOwnerType": "COMPANY", "legalOwnerSurnames": None},
+        )
+
+        assert response.status_code == 422
+        assert response.json()["code"] == "legal_owner_invalid"
+
+    def test_same_type_does_not_require_the_name(self, authorized_client, person_car):
+        response = authorized_client.patch(f"{ENDPOINT}/{person_car}", json={"legalOwnerType": "PERSON"})
+
+        assert response.status_code == 200
+
     def test_clearing_the_surnames_of_a_person_is_rejected(self, authorized_client, person_car):
         response = authorized_client.patch(f"{ENDPOINT}/{person_car}", json={"legalOwnerSurnames": None})
 
