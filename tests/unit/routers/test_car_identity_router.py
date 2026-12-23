@@ -363,9 +363,18 @@ class TestSections:
         ],
     )
     def test_policies_and_photos(self, policies, agency_image, photos, expected):
-        car = SimpleNamespace(insurance_policies=policies, agency_image=agency_image, photos=photos)
+        car = SimpleNamespace(
+            insurance_policies=policies,
+            agency_image=agency_image,
+            photos=photos,
+            is_financed_liquidated=None,
+            bill_number=None,
+            battery_model=None,
+            battery_serial_number=None,
+            battery_date=None,
+        )
 
-        sections = car_sections(car, set())
+        sections = car_sections(car, set(), set())
 
         assert sections.photos == expected
         assert sections.policies == ("complete" if policies else "pending")

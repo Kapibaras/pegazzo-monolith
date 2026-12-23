@@ -69,22 +69,17 @@ class TestCarProtectedFields:
         assert response.json()["plate"] == BASE_PAYLOAD["plate"]
         assert response.json()["odometer"] == 10
 
-    def test_admin_liquidating_the_financing_cannot_clear_the_contract_number(
-        self,
-        financed_car_id,
-        admin_authorized_client,
-    ):
+    def test_admin_liquidating_the_financing_keeps_the_contract_number(self, financed_car_id, admin_authorized_client):
         response = admin_authorized_client.patch(f"{CARS}/{financed_car_id}", json={"isFinancedLiquidated": True})
 
-        _assert_requires_owner(response, "financingContractNumber")
-        car = admin_authorized_client.get(f"{CARS}/{financed_car_id}").json()
-        assert car["financingContractNumber"] == "CTR-001"
-        assert car["isFinancedLiquidated"] is False
+        assert response.status_code == 200
+        assert response.json()["isFinancedLiquidated"] is True
+        assert response.json()["financingContractNumber"] == "CTR-001"
 
-    def test_owner_liquidating_the_financing_clears_the_contract_number(self, financed_car_id, authorized_client):
+    def test_owner_liquidating_the_financing_keeps_the_contract_number(self, financed_car_id, authorized_client):
         response = authorized_client.patch(f"{CARS}/{financed_car_id}", json={"isFinancedLiquidated": True})
         assert response.status_code == 200
-        assert response.json()["financingContractNumber"] is None
+        assert response.json()["financingContractNumber"] == "CTR-001"
 
     def test_admin_sending_the_vin_of_another_car_gets_403_not_400(self, car_id, authorized_client, admin_authorized_client):
         other = {**BASE_PAYLOAD, "id": "CAR-002", "vin": "2HGBH41JXMN109187", "plate": "XYZ-9999"}

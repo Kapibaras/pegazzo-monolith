@@ -62,6 +62,19 @@ class InsurancePolicyConfig:
     MAX_PER_CAR = 2
 
 
+class CarRegistrationConfig:
+    """Documents of the invoice section of a car, by financing status (used by the completeness rule and the API)."""
+
+    INVOICE_REQUIRED_DOCUMENTS: ClassVar[dict[str, tuple[str, ...]]] = {
+        "liquidated": ("invoice",),
+        "financed": ("invoice_letter", "invoice"),
+    }
+    INVOICE_OPTIONAL_DOCUMENTS: ClassVar[dict[str, tuple[str, ...]]] = {
+        "liquidated": ("plates",),
+        "financed": ("credit_contract", "amortization_table", "plates"),
+    }
+
+
 class AppConfig:
     """Application configuration constants."""
 
