@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import JSON, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Uuid
+from sqlalchemy import JSON, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Uuid
 from sqlalchemy.sql import func
 
 from app.database.base import Base
@@ -26,10 +26,20 @@ class DocumentAnalysis(Base):
     output_tokens = Column(Integer, nullable=True)
     estimated_cost = Column(Numeric(10, 6), nullable=True)
     duration_ms = Column(Integer, nullable=True)
+    analysis_started_at = Column(DateTime(timezone=True), nullable=True)
+    result = Column(JSON, nullable=True)
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    provider_calls = Column(JSON, nullable=True)
 
     created_by = Column(String(30), ForeignKey("user.username", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), default=func.now(), nullable=False)
     analyzed_at = Column(DateTime(timezone=True), nullable=True)
     consumed_at = Column(DateTime(timezone=True), nullable=True)
 
-    __table_args__ = (Index("ix_document_analysis_status_created_at", "status", "created_at"),)
+    __table_args__ = (
+        Index("ix_document_analysis_status_created_at", "status", "created_at"),
+        CheckConstraint(
+            "status <> 'analyzing' OR analysis_started_at IS NOT NULL",
+            name="ck_document_analysis_analyzing_started_at",
+        ),
+    )

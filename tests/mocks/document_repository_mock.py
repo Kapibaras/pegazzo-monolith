@@ -1,5 +1,7 @@
 from datetime import UTC, datetime
 
+from sqlalchemy.exc import IntegrityError
+
 from app.enum.crm import DocumentEntityType
 from app.errors.database import DBOperationError
 from app.models.document import Document
@@ -50,6 +52,10 @@ class DocumentRepositoryMock:
         """Return the document with the given ID, or None."""
         return next((d for d in self.documents if d.id == document_id), None)
 
+    def exists_by_url(self, url: str) -> bool:
+        """Return True if a document already points to *url*."""
+        return any(d.url == url for d in self.documents)
+
     def car_exists(self, car_id: str) -> bool:
         """Return True if car_id is in the set of known cars."""
         return car_id in self.existing_cars
@@ -70,6 +76,8 @@ class DocumentRepositoryMock:
         """Assign an auto-incremented ID and append the document to the list."""
         if self.raise_on_create:
             raise DBOperationError("Error creating document in the database")
+        if any(d.url == document.url for d in self.documents):
+            raise IntegrityError("INSERT INTO document", {}, Exception("uq_document_url"))
         document.id = self._next_id
         self._next_id += 1
         document.created_at = datetime.now(UTC)

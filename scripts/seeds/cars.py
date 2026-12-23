@@ -13,9 +13,10 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 from app.database.session import SessionLocal
-from app.enum.crm import CarStatus, CarTransmission, TirePosition
+from app.enum.crm import CarStatus, CarTransmission, InsurancePolicyOrigin, TirePosition
 from app.models.balance import Transaction
 from app.models.car import Associate, Car, Insurance
+from app.models.car_insurance_policy import CarInsurancePolicy
 from app.models.car_tire import CarTire
 from app.models.contract import Contract
 from app.models.driver import Driver
@@ -78,13 +79,18 @@ def _build_car(spec: dict, insurance: Insurance, associate: Associate) -> Car:
         battery_model="BAT-DEMO",
         battery_serial_number="BAT-SN-0001",
         battery_date=now,
-        policy_number="POL-DEMO-001",
-        insurance_provider_id=insurance.id,
-        policy_expiration_date=now + timedelta(days=365),
-        policy_type="Amplia",
         is_financed_liquidated=True,
     )
     car.associate.append(associate)
+    car.insurance_policies = [
+        CarInsurancePolicy(
+            insurance_provider_id=insurance.id,
+            policy_number="POL-DEMO-001",
+            origin=InsurancePolicyOrigin.PARTICULAR,
+            coverage_package="AMPLIA",
+            expiration_date=now + timedelta(days=365),
+        ),
+    ]
     car.tires = [
         CarTire(position=position, brand="Michelin", mileage_km=15000, specification="205/55 R16") for position in TirePosition
     ]

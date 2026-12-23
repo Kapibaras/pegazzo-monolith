@@ -1,8 +1,12 @@
 import uuid
 
+from sqlalchemy.exc import IntegrityError
+
+from app.config import UPLOADS
 from app.enum.crm import DocumentEntityType
 from app.enum.document import DocumentAnalysisStatus, DocumentCategory
 from app.errors.document import DocumentNotFoundException, EntityNotFoundException, InvalidContentTypeException
+from app.errors.upload import DocumentKeyInUseException
 from app.models.document import Document
 from app.repositories.document import DocumentRepository
 from app.schemas.document import (
@@ -14,6 +18,7 @@ from app.schemas.document import (
     UploadUrlResponseSchema,
     extension_for,
 )
+from app.services.uploads import check_declared_size, verify_document_upload
 from app.storage import r2
 
 
@@ -28,17 +33,19 @@ class DocumentService:
         """Validate the request and return a presigned PUT URL for direct R2 upload."""
         if data.content_type not in ALLOWED_CONTENT_TYPES:
             raise InvalidContentTypeException(data.content_type)
+        check_declared_size(data.size, UPLOADS.MAX_DOCUMENT_BYTES)
 
         self._assert_entity_exists(data.entity_type, data.entity_id)
 
         ext = extension_for(data.content_type)
         key = f"{data.entity_type}/{data.entity_id}/{uuid.uuid4()}.{ext}"
-        upload_url = r2.generate_document_upload_url(key, data.content_type)
+        upload_url = r2.generate_document_upload_url(key, data.content_type, content_length=data.size)
         return UploadUrlResponseSchema(upload_url=upload_url, key=key, expires_in=3600)
 
     def create_document(self, data: DocumentConfirmSchema) -> DocumentResponseSchema:
-        """Create a Document record and link it to the target entity."""
+        """Check the uploaded file, then create a Document record and link it to the target entity."""
         self._assert_entity_exists(data.entity_type, data.entity_id)
+        verify_document_upload(data.key, data.entity_type.value, data.entity_id, self.repository.exists_by_url)
 
         document = Document(
             type=data.type,
@@ -47,7 +54,10 @@ class DocumentService:
             status=DocumentAnalysisStatus.NOT_ANALYZED.value,
             expiry_date=data.expiry_date,
         )
-        document = self.repository.create(document)
+        try:
+            document = self.repository.create(document)
+        except IntegrityError as ex:
+            raise DocumentKeyInUseException from ex
 
         self._link_document(document.id, data.entity_type, data.entity_id)
 

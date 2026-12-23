@@ -5,8 +5,10 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy.exc import IntegrityError
 
+from app.enum.auth import Role
 from app.enum.crm import DriverStatus
 from app.errors.database import DBOperationError
+from app.errors.document_analysis import FieldRequiresOwnerException
 from app.errors.driver import (
     DriverIdAlreadyExistsException,
     IdentificationNumberAlreadyExistsException,
@@ -116,7 +118,7 @@ class TestUpdateDriverIntegrityError:
             diag=SimpleNamespace(message_detail=None),
         )
         with pytest.raises(LicenseNumberAlreadyExistsException):
-            self.service.update_driver("DRV-001", DriverPatchSchema(license_number="LIC999"))
+            self.service.update_driver("DRV-001", DriverPatchSchema(license_number="LIC999"), user_role=Role.OWNER)
 
     def test_without_diag_identifies_identification_number(self):
         self._given_existing_driver()
@@ -124,7 +126,11 @@ class TestUpdateDriverIntegrityError:
             "UNIQUE constraint failed: driver.identification_number",
         )
         with pytest.raises(IdentificationNumberAlreadyExistsException):
-            self.service.update_driver("DRV-001", DriverPatchSchema(identification_number="ZZZZ010101HDFXXX99"))
+            self.service.update_driver(
+                "DRV-001",
+                DriverPatchSchema(identification_number="ZZZZ010101HDFXXX99"),
+                user_role=Role.OWNER,
+            )
 
     def test_unknown_constraint_raises_db_operation_error(self):
         self._given_existing_driver()
@@ -133,4 +139,40 @@ class TestUpdateDriverIntegrityError:
             diag=SimpleNamespace(message_detail=None),
         )
         with pytest.raises(DBOperationError):
-            self.service.update_driver("DRV-001", DriverPatchSchema(name="Pedro"))
+            self.service.update_driver("DRV-001", DriverPatchSchema(name="Pedro"), user_role=Role.OWNER)
+
+
+@pytest.mark.usefixtures("driver_service_test_setup")
+class TestUpdateDriverProtectedFields:
+    """Only an owner can change the document-sourced fields of a driver."""
+
+    def _given_existing_driver(self):
+        self.mock_repo.get_by_id.return_value = Driver(
+            id="DRV-001",
+            name="Luis",
+            identification_number="AAAA010101HDFXXX01",
+            license_number="LIC001",
+            status=DriverStatus.ACTIVE,
+        )
+
+    @pytest.mark.parametrize("role", [Role.ADMIN, Role.EMPLOYEE, "auditor"])
+    def test_non_owner_changing_the_curp_is_rejected(self, role):
+        self._given_existing_driver()
+        with pytest.raises(FieldRequiresOwnerException):
+            self.service.update_driver(
+                "DRV-001",
+                DriverPatchSchema(identification_number="BBBB020202MDFXXX02"),
+                user_role=role,
+            )
+        self.mock_repo.get_by_identification_number.assert_not_called()
+        self.mock_repo.update.assert_not_called()
+
+    def test_non_owner_restating_the_curp_skips_the_identity_checks(self):
+        self._given_existing_driver()
+        self.service.update_driver(
+            "DRV-001",
+            DriverPatchSchema(identification_number="aaaa010101hdfxxx01"),
+            user_role=Role.ADMIN,
+        )
+        self.mock_repo.get_by_identification_number.assert_not_called()
+        assert self.mock_repo.update.call_args.args[0].identification_number == "AAAA010101HDFXXX01"

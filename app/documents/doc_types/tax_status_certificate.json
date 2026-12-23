@@ -6,6 +6,7 @@
   ],
   "has_expiry": false,
   "ai_analyzable": true,
+  "max_pages": 5,
   "document_label": "Mexican tax status certificate from the SAT (Constancia de Situaci\u00f3n Fiscal)",
   "expected_doc_type": "constancia de situacion fiscal",
   "expiry_field": null,
@@ -51,6 +52,9 @@
       "full_name"
     ],
     "rules": {
+      "full_name": [
+        "person_name"
+      ],
       "rfc": [
         "rfc"
       ],
@@ -64,7 +68,15 @@
         "date"
       ]
     },
-    "consistency": [],
+    "consistency": [
+      {
+        "check": "rfc_curp",
+        "fields": [
+          "rfc",
+          "curp"
+        ]
+      }
+    ],
     "cross_checks": [
       {
         "field": "curp",
@@ -77,6 +89,14 @@
       {
         "field": "curp",
         "compare": "curp_birth_date",
+        "siblings": {
+          "ine": "date_of_birth"
+        },
+        "entity": "birth_date"
+      },
+      {
+        "field": "rfc",
+        "compare": "rfc_birth_date",
         "siblings": {
           "ine": "date_of_birth"
         },

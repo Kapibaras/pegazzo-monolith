@@ -3,6 +3,7 @@ import pytest
 from app.documents.extraction.base import ExtractionResult
 from app.documents.registry import get_doc_type_spec
 from app.documents.validation import NON_BLOCKING_REASONS, validate_level1
+from app.documents.validation.engine import FieldResult, Level1Result
 from app.enum.document import ExpirySource, FieldCheck, ValidationReason
 
 CIRCULATION_CARD = {
@@ -292,6 +293,21 @@ class TestDocumentReasons:
 
         assert result.reasons == [ValidationReason.DATES_OUT_OF_ORDER]
 
+    def test_name_with_a_digit_fails_with_format(self):
+        result = validate_level1(_extraction({**INE, "given_name": "GL0RIA"}, "ine"), "ine")
+
+        assert result.fields["given_name"] == FieldResult("GL0RIA", FieldCheck.FAIL, reason=ValidationReason.FORMAT)
+
+    def test_well_formed_name_stays_unverified(self):
+        result = validate_level1(_extraction({**INE, "given_name": "Gloria"}, "ine"), "ine")
+
+        assert result.fields["given_name"] == FieldResult("GLORIA", FieldCheck.UNVERIFIED, raw_value="Gloria")
+
+    def test_ine_issued_before_the_birth_year(self):
+        result = validate_level1(_extraction({**INE, "issue_year": "1956"}, "ine"), "ine")
+
+        assert result.reasons == [ValidationReason.DATES_OUT_OF_ORDER]
+
     def test_consistency_skips_failed_fields(self):
         result = validate_level1(_extraction({**INVOICE, "total": "SIN VALOR"}, "invoice"), "invoice")
 
@@ -327,3 +343,22 @@ class TestContract:
 
         assert result.fields == {}
         assert result.reasons == []
+
+
+class TestSerialization:
+    """Level-1 results survive a round trip through their stored form."""
+
+    def test_round_trip(self):
+        result = Level1Result(
+            fields={
+                "curp": FieldResult("PELJ800101HNLRPN09", FieldCheck.CORRECTED, raw_value="PELJ8OO101HNLRPN09"),
+                "vin": FieldResult("X", FieldCheck.FAIL, reason=ValidationReason.VIN_CHECK_DIGIT),
+                "plate": FieldResult("ABC1234", FieldCheck.CONFLICT, reference_value="ABC1235"),
+            },
+            reasons=[ValidationReason.TYPE_MISMATCH],
+        )
+
+        assert Level1Result.from_dict(result.to_dict()) == result
+
+    def test_empty_dict(self):
+        assert Level1Result.from_dict({}) == Level1Result(fields={}, reasons=[])

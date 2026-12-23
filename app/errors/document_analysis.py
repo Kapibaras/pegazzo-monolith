@@ -1,4 +1,5 @@
 from fastapi import status
+from pydantic.alias_generators import to_camel
 
 from app.errors import PegazzoException
 
@@ -26,24 +27,26 @@ class TooManyFilesException(PegazzoException):
 
 
 class EmptyFileException(PegazzoException):
-    """Raised when a declared file size is zero or negative."""
+    """Raised when a declared or stored file size is zero or negative."""
 
-    def __init__(self, index: int):
+    def __init__(self, index: int | None = None):
         super().__init__(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"File {index} is empty",
+            detail="The file is empty" if index is None else f"File {index} is empty",
             code="empty_file",
         )
 
 
 class FileTooLargeException(PegazzoException):
-    """Raised when a declared file size exceeds the document limit."""
+    """Raised when a declared or stored file size exceeds its limit; the limit is returned in ``max_bytes``."""
 
-    def __init__(self, index: int, max_bytes: int):
+    def __init__(self, index: int | None, max_bytes: int):
+        subject = "The file" if index is None else f"File {index}"
         super().__init__(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"File {index} exceeds the maximum size of {max_bytes} bytes ({max_bytes // (1024 * 1024)} MB)",
+            detail=f"{subject} exceeds the maximum size of {max_bytes} bytes ({max_bytes // (1024 * 1024)} MB)",
             code="file_too_large",
+            extra={"max_bytes": max_bytes},
         )
 
 
@@ -124,6 +127,17 @@ class ManualEntryRequiresOwnerException(PegazzoException):
         )
 
 
+class FieldRequiresOwnerException(PegazzoException):
+    """Raised when a non-owner sends a document-sourced field with a value only an owner may set."""
+
+    def __init__(self, fields: list[str]):
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Only an owner can change these document-sourced fields: {', '.join(to_camel(f) for f in fields)}",
+            code="field_requires_owner",
+        )
+
+
 class ManualEntryNotAllowedException(PegazzoException):
     """Raised when an analysis cannot be saved by manual entry (not failed, or rejected as a wrong document)."""
 
@@ -132,4 +146,59 @@ class ManualEntryNotAllowedException(PegazzoException):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Analysis '{analysis_id}' cannot be saved by manual entry",
             code="manual_entry_not_allowed",
+        )
+
+
+class DeclaredTypeMismatchException(PegazzoException):
+    """Raised when the analysis request declares another type than the upload."""
+
+    def __init__(self, declared_type: str, uploaded_type: str):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"The analysis was uploaded as '{uploaded_type}', not '{declared_type}'",
+            code="declared_type_mismatch",
+        )
+
+
+class DocumentTypeNotAnalyzableException(PegazzoException):
+    """Raised when the declared type is not analyzed by AI (evidence-only documents)."""
+
+    def __init__(self, doc_type: str):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Document type '{doc_type}' is not analyzed; save it as evidence with its section",
+            code="document_type_not_analyzable",
+        )
+
+
+class AnalysisFileInvalidException(PegazzoException):
+    """Raised when a stored file does not have the content type or size declared at upload."""
+
+    def __init__(self, analysis_id: object, index: int):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"File {index} of analysis '{analysis_id}' does not match the declared content type or size",
+            code="analysis_file_invalid",
+        )
+
+
+class AnalysisInProgressException(PegazzoException):
+    """Raised when the analysis is being analyzed by another request."""
+
+    def __init__(self, analysis_id: object):
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Analysis '{analysis_id}' is being analyzed; wait a few seconds and call again",
+            code="analysis_in_progress",
+        )
+
+
+class EntityNotFoundException(PegazzoException):
+    """Raised when the entity of the analysis context does not exist."""
+
+    def __init__(self, entity_type: str, entity_id: str):
+        super().__init__(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"The {entity_type} '{entity_id}' was not found",
+            code="entity_not_found",
         )

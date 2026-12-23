@@ -61,6 +61,10 @@ class DocumentErrorReason(StrEnum):
     PROVIDER_UNAVAILABLE = "provider_unavailable"
     STUCK = "stuck"
     WRONG_DOCUMENT = "wrong_document"
+    CROSS_CHECK_CONFLICT = "cross_check_conflict"
+    DOCUMENT_NOT_PROCESSABLE = "document_not_processable"
+    AI_SERVICE_UNAVAILABLE = "ai_service_unavailable"
+    EXTRACTION_FAILED = "extraction_failed"
 
 
 class ExpirySource(StrEnum):
@@ -75,10 +79,30 @@ class AnalysisStatus(StrEnum):
     """Lifecycle of a temporary document analysis."""
 
     UPLOADED = "uploaded"
+    ANALYZING = "analyzing"
     ANALYZED = "analyzed"
     REJECTED = "rejected"
     FAILED = "failed"
     CONSUMED = "consumed"
+
+
+class AnalysisEntityType(StrEnum):
+    """Registration form a document is analyzed for."""
+
+    CAR = "car"
+    DRIVER = "driver"
+    ASSOCIATE = "associate"
+    GUARANTOR = "guarantor"
+
+
+class AnalysisErrorCode(StrEnum):
+    """Stable codes of the analysis responses that are not a document rejection."""
+
+    PROVIDER_UNAVAILABLE = "provider_unavailable"
+    AI_SERVICE_UNAVAILABLE = "ai_service_unavailable"
+    EXTRACTION_FAILED = "extraction_failed"
+    ANALYSIS_REJECTED = "analysis_rejected"
+    ANALYSIS_ATTEMPTS_EXCEEDED = "analysis_attempts_exceeded"
 
 
 class FieldCheck(StrEnum):
@@ -127,3 +151,4 @@ class ValidationWarningCode(StrEnum):
     FIELD_UNVERIFIED = "field_unverified"
     INSURER_NOT_IN_CATALOG = "insurer_not_in_catalog"
     INSURER_AMBIGUOUS = "insurer_ambiguous"
+    NAME_INITIALS_MISMATCH = "name_initials_mismatch"

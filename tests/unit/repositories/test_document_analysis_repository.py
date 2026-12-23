@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.errors.database import DBOperationError
@@ -11,7 +12,7 @@ from app.repositories.document import DocumentRepository
 from app.repositories.document_analysis import DocumentAnalysisRepository
 
 
-def _new(status="uploaded", created_at=None):
+def _new(status="uploaded", created_at=None, **values):
     return DocumentAnalysis(
         id=uuid.uuid4(),
         declared_type="ine",
@@ -19,6 +20,7 @@ def _new(status="uploaded", created_at=None):
         status=status,
         created_by="owner1",
         created_at=created_at or datetime.now(UTC),
+        **values,
     )
 
 
@@ -111,6 +113,263 @@ class TestDocumentAnalysisRepository:
         repo.rollback()
 
         db.commit.assert_called_once()
+        db.rollback.assert_called_once()
+
+
+class TestAnalysisClaim:
+    """Reads, the atomic claim and the save of the analysis endpoint."""
+
+    def test_get_and_get_many(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        first, second = repo.create(_new()), repo.create(_new())
+
+        assert repo.get(first.id).id == first.id
+        assert repo.get(uuid.uuid4()) is None
+        assert {a.id for a in repo.get_many([first.id, second.id, uuid.uuid4()])} == {first.id, second.id}
+        assert repo.get_many([]) == []
+
+    @pytest.mark.parametrize("status", ["uploaded", "failed"])
+    def test_claims_uploaded_and_failed(self, analysis_db, status):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new(status=status))
+        now = datetime.now(UTC)
+
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2), 3, status) is True
+
+        claimed = repo.get(analysis.id)
+        assert claimed.status == "analyzing"
+        assert claimed.attempts == 1
+        assert claimed.analysis_started_at is not None
+
+    def test_second_claim_loses(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new())
+        now = datetime.now(UTC)
+
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2), 3, "uploaded") is True
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2), 3, "uploaded") is False
+        assert repo.get(analysis.id).attempts == 1
+
+    def test_no_claim_when_the_status_changed_since_it_was_read(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new(status="failed"))
+        now = datetime.now(UTC)
+
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2), 3, "uploaded") is False
+        assert repo.get(analysis.id).status == "failed"
+
+    def test_stale_claim_is_claimable(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new())
+        then = datetime.now(UTC) - timedelta(minutes=10)
+        repo.claim(analysis.id, then, then - timedelta(minutes=2), 3, "uploaded")
+        now = datetime.now(UTC)
+
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2), 3, "analyzing") is True
+        assert repo.get(analysis.id).attempts == 2
+
+    def test_fresh_claim_is_not_claimable(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new())
+        now = datetime.now(UTC)
+        repo.claim(analysis.id, now, now - timedelta(minutes=2), 3, "uploaded")
+
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2), 3, "analyzing") is False
+
+    @pytest.mark.parametrize("status", ["failed", "analyzing"])
+    def test_no_claim_once_the_runs_are_spent(self, analysis_db, status):
+        repo = DocumentAnalysisRepository(analysis_db)
+        long_ago = datetime.now(UTC) - timedelta(minutes=10)
+        analysis = repo.create(_new(status=status, attempts=3, analysis_started_at=long_ago))
+        now = datetime.now(UTC)
+
+        assert repo.claim(analysis.id, now, now - timedelta(minutes=2), 3, status) is False
+        assert repo.get(analysis.id).attempts == 3
+
+    def test_analyzing_requires_a_start_time(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+
+        with pytest.raises(DBOperationError):
+            repo.create(_new(status="analyzing"))
+
+    @pytest.mark.parametrize("status", ["analyzed", "rejected", "consumed"])
+    def test_finished_analyses_are_not_claimable(self, analysis_db, status):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new(status=status))
+        now = datetime.now(UTC)
+
+        assert repo.claim(analysis.id, now, now, 3, status) is False
+
+    @staticmethod
+    def _claimed(repo):
+        analysis = repo.create(_new())
+        claimed_at = datetime.now(UTC)
+        repo.claim(analysis.id, claimed_at, claimed_at - timedelta(minutes=2), 3, "uploaded")
+        return repo.get(analysis.id), claimed_at
+
+    def test_finish_stores_the_outcome_of_the_owner(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+        analysis.status = "analyzed"
+        analysis.result = {"status_code": 200, "body": {}}
+
+        assert repo.finish(analysis, claimed_at) is True
+
+        other = sessionmaker(bind=analysis_db.get_bind())()
+        stored = other.get(DocumentAnalysis, analysis.id)
+        assert stored.status == "analyzed"
+        assert stored.result == {"status_code": 200, "body": {}}
+
+    def test_finish_after_the_connection_was_released(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+        analysis.files = [{"key": "k", "etag": "e1"}]
+
+        repo.release_connection()
+        analysis.status = "analyzed"
+        analysis.result = {"status_code": 200, "body": {}}
+
+        assert repo.finish(analysis, claimed_at) is True
+        stored = repo.get(analysis.id)
+        assert (stored.status, stored.files) == ("analyzed", [{"key": "k", "etag": "e1"}])
+
+    def test_finish_of_an_overtaken_run_changes_nothing(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+        newer = claimed_at + timedelta(minutes=3)
+        repo.claim(analysis.id, newer, claimed_at + timedelta(seconds=1), 3, "analyzing")
+        analysis = repo.get(analysis.id)
+        analysis.status = "failed"
+
+        assert repo.finish(analysis, claimed_at) is False
+
+        stored = repo.get(analysis.id)
+        assert stored.status == "analyzing"
+        assert stored.attempts == 2
+
+    @pytest.mark.parametrize("status", ["analyzed", "consumed"])
+    def test_finish_never_overwrites_a_finished_analysis(self, analysis_db, status):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+        other = sessionmaker(bind=analysis_db.get_bind())()
+        other.get(DocumentAnalysis, analysis.id).status = status
+        other.commit()
+        analysis = repo.get(analysis.id)
+        analysis.status = "failed"
+
+        assert repo.finish(analysis, claimed_at) is False
+        assert repo.get(analysis.id).status == status
+
+    def test_store_reevaluation_only_while_the_status_is_unchanged(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis = repo.create(_new(status="analyzed"))
+        analysis.status = "rejected"
+
+        assert repo.store_reevaluation(analysis, "analyzed") is True
+        assert repo.get(analysis.id).status == "rejected"
+
+        other = sessionmaker(bind=analysis_db.get_bind())()
+        other.get(DocumentAnalysis, analysis.id).status = "consumed"
+        other.commit()
+        analysis = repo.get(analysis.id)
+        analysis.status = "analyzed"
+
+        assert repo.store_reevaluation(analysis, "rejected") is False
+        assert repo.get(analysis.id).status == "consumed"
+
+    @pytest.mark.parametrize("status", ["uploaded", "failed"])
+    def test_release_restores_the_status_and_refunds_the_run(self, analysis_db, status):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+
+        repo.release(analysis.id, claimed_at, status, refund=True)
+
+        stored = repo.get(analysis.id)
+        assert stored.status == status
+        assert stored.analysis_started_at is None
+        assert stored.attempts == 0
+
+    def test_release_without_refund_keeps_the_run_charged(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+
+        repo.release(analysis.id, claimed_at, "failed", refund=False)
+
+        stored = repo.get(analysis.id)
+        assert (stored.status, stored.attempts, stored.analysis_started_at) == ("failed", 1, None)
+
+    def test_release_of_an_overtaken_run_changes_nothing(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+
+        repo.release(analysis.id, claimed_at - timedelta(seconds=1), "uploaded", refund=True)
+
+        assert repo.get(analysis.id).status == "analyzing"
+
+    def test_release_after_finish_changes_nothing(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+        analysis.status = "analyzed"
+        repo.finish(analysis, claimed_at)
+
+        repo.release(analysis.id, claimed_at, "uploaded", refund=True)
+
+        stored = repo.get(analysis.id)
+        assert (stored.status, stored.attempts) == ("analyzed", 1)
+
+    def test_refresh_claim_restarts_the_time_and_keeps_the_read_files(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+        analysis.files = [{"key": "k", "etag": "e1"}]
+        refreshed_at = claimed_at + timedelta(minutes=1)
+
+        assert repo.refresh_claim(analysis, claimed_at, refreshed_at) is True
+
+        other = sessionmaker(bind=analysis_db.get_bind())()
+        stored = other.get(DocumentAnalysis, analysis.id)
+        assert stored.analysis_started_at.replace(tzinfo=UTC) == refreshed_at
+        assert stored.files == [{"key": "k", "etag": "e1"}]
+        assert repo.finish(analysis, refreshed_at) is True
+
+    def test_refresh_claim_of_an_overtaken_run_changes_nothing(self, analysis_db):
+        repo = DocumentAnalysisRepository(analysis_db)
+        analysis, claimed_at = self._claimed(repo)
+        newer = claimed_at + timedelta(minutes=3)
+        repo.claim(analysis.id, newer, claimed_at + timedelta(seconds=1), 3, "analyzing")
+        analysis = repo.get(analysis.id)
+        analysis.files = [{"key": "k", "etag": "stale"}]
+
+        assert repo.refresh_claim(analysis, claimed_at, newer + timedelta(seconds=1)) is False
+
+        stored = repo.get(analysis.id)
+        assert stored.analysis_started_at.replace(tzinfo=UTC) == newer
+        assert stored.files != [{"key": "k", "etag": "stale"}]
+
+    def test_release_never_raises(self):
+        db = Mock(spec=Session)
+        db.commit.side_effect = SQLAlchemyError("db down")
+
+        DocumentAnalysisRepository(db).release(uuid.uuid4(), datetime.now(UTC), "uploaded", refund=True)
+
+        assert db.rollback.call_count == 2
+
+    @pytest.mark.parametrize("method", ["claim", "finish", "store_reevaluation", "refresh_claim"])
+    def test_failures_roll_back(self, method):
+        db = Mock(spec=Session)
+        db.commit.side_effect = RuntimeError("db down")
+        db.query.return_value.filter.return_value.update.return_value = 1
+        repo = DocumentAnalysisRepository(db)
+        now = datetime.now(UTC)
+        args = {
+            "claim": (uuid.uuid4(), now, now, 3, "uploaded"),
+            "finish": (_new(), now),
+            "refresh_claim": (_new(), now, now),
+            "store_reevaluation": (_new(), "analyzed"),
+        }[method]
+
+        with pytest.raises(DBOperationError):
+            getattr(repo, method)(*args)
+
         db.rollback.assert_called_once()
 
 

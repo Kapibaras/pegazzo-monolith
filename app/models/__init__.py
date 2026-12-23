@@ -1,5 +1,6 @@
 from .balance import Transaction
 from .car import Associate, Car, Insurance, OwnerAssociate, associate_car, car_document_table
+from .car_insurance_policy import CarInsurancePolicy
 from .car_model import CarModel
 from .car_tire import CarTire
 from .contract import Contract
@@ -25,6 +26,7 @@ from .users import Permission, Role, User, role_permission_table
 __all__ = [
     "Associate",
     "Car",
+    "CarInsurancePolicy",
     "CarModel",
     "CarTire",
     "Contract",

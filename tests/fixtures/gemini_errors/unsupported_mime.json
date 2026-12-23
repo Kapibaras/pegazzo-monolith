@@ -1,0 +1,15 @@
+{
+  "source": "probe",
+  "captured_on": "2026-12-06",
+  "code": 400,
+  "status": "INVALID_ARGUMENT",
+  "message": "Unsupported mime type: application/zip in contents.inline_data. Only image/*, text/*, video/*, audio/*, and document MIME types are supported.",
+  "details": {
+    "error": {
+      "code": 400,
+      "message": "Unsupported mime type: application/zip in contents.inline_data. Only image/*, text/*, video/*, audio/*, and document MIME types are supported.",
+      "status": "INVALID_ARGUMENT"
+    }
+  },
+  "expected_class": "input"
+}

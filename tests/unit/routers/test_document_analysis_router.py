@@ -3,7 +3,7 @@ from uuid import UUID
 
 import pytest
 
-from app.config.constants import DocumentConfig
+from app.config import UPLOADS
 
 URL = "/pegazzo/management/documents/analysis/upload-url"
 PRESIGNED_PUT_URL = "https://r2.example.com/put-presigned"
@@ -95,17 +95,18 @@ class TestAnalysisUploadUrl:
         assert authorized_client.document_analysis_repo.analyses == {}
 
     def test_file_too_large_includes_limit(self, authorized_client, signer):
-        size = DocumentConfig.MAX_FILE_BYTES + 1
+        size = UPLOADS.MAX_DOCUMENT_BYTES + 1
         response = authorized_client.post(URL, json=_body(files=[{"content_type": "image/jpeg", "size": size}]))
 
         assert response.status_code == 400
         body = response.json()
         assert body["code"] == "file_too_large"
-        assert str(DocumentConfig.MAX_FILE_BYTES) in body["detail"]
+        assert str(UPLOADS.MAX_DOCUMENT_BYTES) in body["detail"]
+        assert body["max_bytes"] == UPLOADS.MAX_DOCUMENT_BYTES
         signer.assert_not_called()
 
     def test_file_at_limit_is_accepted(self, authorized_client, signer):
-        size = DocumentConfig.MAX_FILE_BYTES
+        size = UPLOADS.MAX_DOCUMENT_BYTES
         response = authorized_client.post(URL, json=_body(files=[{"content_type": "image/jpeg", "size": size}]))
 
         assert response.status_code == 200

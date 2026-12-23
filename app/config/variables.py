@@ -17,6 +17,17 @@ def _require_env(key: str, fallback: str | None = None) -> str:
     raise ValueError(f"{key} environment variable is required")
 
 
+def _int_env(*keys: str, default: int) -> int:
+    for key in keys:
+        raw = os.getenv(key)
+        if raw:
+            try:
+                return int(raw)
+            except ValueError:
+                raise ValueError(f"{key} must be an integer (got {raw!r})") from None
+    return default
+
+
 DATABASE_URL = _require_env("DATABASE_URL", "sqlite:///./dev.db")
 CORS_ORIGINS: list[str] = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
 
@@ -42,6 +53,13 @@ class R2:
     PUBLIC_URL: str = os.getenv("R2_PUBLIC_URL", "")
 
 
+class UPLOADS:
+    """Upload size limits shared by the upload URLs, the confirmation checks and the extraction service."""
+
+    MAX_DOCUMENT_BYTES: int = _int_env("UPLOAD_MAX_DOCUMENT_BYTES", "AI_MAX_DOCUMENT_BYTES", default=15728640)
+    MAX_IMAGE_BYTES: int = _int_env("UPLOAD_MAX_IMAGE_BYTES", default=10485760)
+
+
 class CELERY:
     """Celery task queue configuration."""
 
@@ -56,9 +74,10 @@ class AI:
 
     GOOGLE_API_KEY: str = os.getenv("GOOGLE_API_KEY", "")
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL") or "gemini-3.6-flash"
-    GEMINI_TIMEOUT_SECONDS: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS") or "20")
-    MAX_DOCUMENT_BYTES: int = int(os.getenv("AI_MAX_DOCUMENT_BYTES") or "15728640")
-    RETRY_BUDGET_SECONDS: float = float(os.getenv("AI_RETRY_BUDGET_SECONDS") or "20")
+    GEMINI_TIMEOUT_SECONDS: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS") or "30")
+    RETRY_BUDGET_SECONDS: float = float(os.getenv("AI_RETRY_BUDGET_SECONDS") or "55")
+    MAX_CONCURRENT_CALLS: int = int(os.getenv("AI_MAX_CONCURRENT_CALLS") or "4")
+    MAX_ANALYSIS_RUNS: int = int(os.getenv("AI_MAX_ANALYSIS_RUNS") or "3")
 
 
 class AUTHORIZATION:

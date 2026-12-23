@@ -99,12 +99,13 @@ class CarHasActiveAssignmentException(PegazzoException):
 
 
 class CarArchivedException(PegazzoException):
-    """Exception raised when changing the status of an archived car."""
+    """Exception raised when changing the status or the policies of an archived car."""
 
     def __init__(self, car_id: str):
         super().__init__(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot change the status of archived car '{car_id}'",
+            detail=f"Car '{car_id}' is archived; unarchive it first",
+            code="car_archived",
         )
 
 
