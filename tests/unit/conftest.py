@@ -28,6 +28,8 @@ from tests.mocks import (
 )
 from tests.unit.sqlite_session import analysis_db  # noqa: F401 - shared fixture
 
+PROMOTION_ETAG = '"etag-promoted"'
+
 IMAGES_PUBLIC_URL = "https://pub.example.com"
 
 user_repo_mock = UserRepositoryMock()
@@ -270,3 +272,14 @@ def stored_uploads(monkeypatch):
     for name in ("head_document", "head_image", "delete_document", "delete_image"):
         monkeypatch.setattr(r2, name, getattr(storage, name))
     return storage
+
+
+@pytest.fixture
+def promotion_storage():
+    with (
+        patch("app.services.document_analysis.r2.head_document") as head,
+        patch("app.services.document_analysis.r2.copy_document") as copy,
+        patch("app.services.document_analysis.r2.delete_documents_best_effort") as delete,
+    ):
+        head.return_value = StoredObject(size=10, content_type="image/jpeg", etag=PROMOTION_ETAG)
+        yield {"head": head, "copy": copy, "delete": delete}

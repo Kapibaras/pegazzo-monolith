@@ -1,7 +1,7 @@
 import json
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -36,8 +36,10 @@ from app.documents.registry import (
     is_valid_for_entity,
 )
 from app.documents.validation import validate_level1
-from app.documents.validation.engine import Level1Result
+from app.documents.validation.engine import FieldResult, Level1Result
 from app.documents.validation.level2 import validate_level2
+from app.documents.validation.mapping import document_values
+from app.documents.validation.protection import registration_fields_requiring_owner
 from app.enum.auth import Role
 from app.enum.crm import DocumentEntityType
 from app.enum.document import (
@@ -109,6 +111,26 @@ class PromotionResult:
     documents: list[Document] = field(default_factory=list)
     temp_keys: list[str] = field(default_factory=list)
     final_keys: list[str] = field(default_factory=list)
+
+
+def _field_results(analysis: DocumentAnalysis) -> dict[str, FieldResult]:
+    return {name: FieldResult.from_dict(data) for name, data in (analysis.extracted_fields or {}).items()}
+
+
+def section_final_values(
+    entity_type: DocumentEntityType,
+    analyses: Iterable[DocumentAnalysis],
+    form_values: Mapping[str, Any],
+    expiry_dates: Mapping[uuid.UUID, datetime | None],
+) -> dict[uuid.UUID, FinalValues]:
+    """Return what a section saved for each analysis: its form values keyed by the extracted fields, and the expiry date."""
+    return {
+        analysis.id: FinalValues(
+            fields=document_values(analysis.declared_type, entity_type.value, _field_results(analysis), form_values),
+            expiry_date=expiry_dates.get(analysis.id),
+        )
+        for analysis in analyses
+    }
 
 
 def finalize_promotion(result: PromotionResult) -> None:
@@ -796,6 +818,33 @@ class DocumentAnalysisService:
             caller.username,
         )
         return AnalysisUploadUrlResponseSchema(analysis_id=analysis_id, uploads=uploads, expires_in=expires_in)
+
+    def lock_section_analyses(self, analysis_ids: list[uuid.UUID]) -> dict[uuid.UUID, DocumentAnalysis]:
+        """Row-lock the analyses of a section until the caller's transaction ends; never commits."""
+        return self.repository.get_many_for_update(analysis_ids)
+
+    def fields_requiring_owner(
+        self,
+        entity_type: DocumentEntityType,
+        submitted: Mapping[str, Any],
+        analyses: Iterable[DocumentAnalysis],
+        caller: AuthUser,
+    ) -> list[str]:
+        """Return the submitted document-sourced fields that only an owner may send, checked against the stored results."""
+        if caller.role == Role.OWNER:
+            return []
+        results = [
+            (analysis.declared_type, _field_results(analysis))
+            for analysis in analyses
+            if analysis.status == AnalysisStatus.ANALYZED.value and analysis.created_by == caller.username
+        ]
+        return registration_fields_requiring_owner(
+            caller.role,
+            entity_type.value,
+            submitted,
+            results,
+            self.context.insurer_catalog(),
+        )
 
     def promote_analyses(
         self,

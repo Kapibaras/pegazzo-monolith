@@ -41,6 +41,21 @@ def mapping_sources(source: str | list[str] | dict[str, Any]) -> tuple[list[str]
     return ([origin] if isinstance(origin, str) else origin), source.get("transform")
 
 
+def document_values(
+    declared_type: str,
+    entity_type: str,
+    fields: Mapping[str, FieldResult],
+    form_values: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return the saved *form_values* keyed by the extracted field each one maps from (single-source entries only)."""
+    values = {}
+    for form_field, source in form_mapping(declared_type, entity_type, fields).items():
+        sources, _ = mapping_sources(source)
+        if len(sources) == 1 and form_field in form_values:
+            values[sources[0]] = form_values[form_field]
+    return values
+
+
 def ai_sourced_form_fields(entity_type: str) -> frozenset[str]:
     """Return every form field of *entity_type* that a document mapping fills (protected fields of PGZ-184)."""
     return frozenset(

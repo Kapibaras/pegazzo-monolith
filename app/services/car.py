@@ -1,7 +1,15 @@
+import uuid
 from datetime import UTC, datetime
+from typing import Any
 
+from sqlalchemy.exc import IntegrityError
+
+from app.auth import AuthUser
 from app.documents.validation.protection import protected_changes
-from app.enum.crm import CarStatus, ImageEntityType
+from app.enum.auth import Role
+from app.enum.crm import CarSectionStatus, CarStatus, DocumentEntityType, ImageEntityType
+from app.enum.document import DocumentType
+from app.errors import PegazzoException
 from app.errors.car import (
     AssociateNotFoundException,
     CarAlreadyArchivedException,
@@ -17,16 +25,22 @@ from app.errors.car import (
     CarStatusNotAssignableException,
     CarVinAlreadyExistsException,
 )
-from app.errors.document_analysis import FieldRequiresOwnerException
+from app.errors.document_analysis import (
+    FieldRequiresOwnerException,
+    ManualEntryRequiresOwnerException,
+    SectionDocumentRequiredException,
+)
 from app.models.car import Car
+from app.models.document_analysis import DocumentAnalysis
 from app.repositories.car import CarRepository
 from app.schemas.car import (
     AssignedDriverSchema,
     AssociateDetailSchema,
     CarDetailResponseSchema,
+    CarIdentitySchema,
     CarListQuerySchema,
     CarListResponseSchema,
-    CarSchema,
+    CarSectionsSchema,
     CarTireSchema,
     CarUpdateSchema,
     DocumentDetailSchema,
@@ -34,11 +48,39 @@ from app.schemas.car import (
 )
 from app.schemas.user import ActionSuccess
 from app.services.car_insurance_policy import to_policy_schema
+from app.services.document_analysis import (
+    DocumentAnalysisService,
+    finalize_promotion,
+    rollback_promotion,
+    section_final_values,
+)
 from app.services.uploads import verify_new_images
 from app.storage import r2
 from app.utils.car import legal_owner_error
 from app.utils.dates import compute_expiry_status
 from app.utils.logging_config import logger
+
+_IDENTITY_DOCUMENT_TYPES = frozenset({DocumentType.CIRCULATION_CARD.value, DocumentType.PLATES.value})
+_IDENTITY_FORM_FIELDS = frozenset(
+    {
+        "make",
+        "model",
+        "year",
+        "color",
+        "vin",
+        "plate",
+        "body_type",
+        "engine_type",
+        "transmission",
+        "engine_serial_number",
+        "odometer",
+        "doors_number",
+        "passengers_number",
+        "legal_owner_type",
+        "legal_owner_name",
+        "legal_owner_surnames",
+    },
+)
 
 _FINANCING_FIELDS = (
     "is_financed_liquidated",
@@ -49,12 +91,28 @@ _FINANCING_FIELDS = (
 )
 
 
+def _section_status(complete: bool) -> CarSectionStatus:
+    return CarSectionStatus.COMPLETE if complete else CarSectionStatus.PENDING
+
+
+def car_sections(car: Car, document_types: set[str]) -> CarSectionsSchema:
+    """Return the completeness of each registration section of *car*, given the types of its documents."""
+    return CarSectionsSchema(
+        identity=_section_status(DocumentType.CIRCULATION_CARD.value in document_types),
+        invoice=CarSectionStatus.PENDING,
+        policies=_section_status(bool(car.insurance_policies)),
+        technical=CarSectionStatus.PENDING,
+        photos=_section_status(bool(car.agency_image or car.photos)),
+    )
+
+
 class CarService:
     """Car service class."""
 
-    def __init__(self, repository: CarRepository):
-        """Initialize the car service with a repository."""
+    def __init__(self, repository: CarRepository, analysis_service: DocumentAnalysisService):
+        """Initialize the car service; the repository and the analysis service share one session."""
         self.repository = repository
+        self.analysis_service = analysis_service
 
     def _get_active_car(self, car_id: str) -> Car:
         """Return the car or raise 404 if it does not exist or was soft-deleted."""
@@ -67,6 +125,7 @@ class CarService:
         """Return the full detail for a single car, or raise 404 if not found."""
         car = self._get_active_car(car_id)
 
+        car_documents = self.repository.get_car_documents(car_id)
         documents = [
             DocumentDetailSchema(
                 id=doc.id,
@@ -76,7 +135,7 @@ class CarService:
                 url=r2.generate_document_read_url(doc.url),
                 expiry_status=compute_expiry_status(doc.expiry_date),
             )
-            for doc in self.repository.get_car_documents(car_id)
+            for doc in car_documents
         ]
 
         contract = self.repository.get_active_contract_for_car(car_id)
@@ -114,7 +173,7 @@ class CarService:
             odometer=car.odometer,
             doors_number=car.doors_number,
             passengers_number=car.passengers_number,
-            unit_billing_value=float(car.unit_billing_value),
+            unit_billing_value=None if car.unit_billing_value is None else float(car.unit_billing_value),
             bill_number=car.bill_number,
             battery_model=car.battery_model,
             battery_serial_number=car.battery_serial_number,
@@ -142,6 +201,7 @@ class CarService:
             associate=associate,
             documents=documents,
             assigned_driver=assigned_driver,
+            sections=car_sections(car, {doc.type for doc in car_documents}),
         )
 
     def list_cars(self, params: CarListQuerySchema) -> CarListResponseSchema:
@@ -170,59 +230,98 @@ class CarService:
             pagination=PaginationSchema.build(params.page, params.limit, total),
         )
 
-    def create_car(self, data: CarSchema) -> Car:
-        """Create a new car with validations."""
+    def create_identity(self, data: CarIdentitySchema, caller: AuthUser) -> Car:
+        """Create a car from its identity section and promote its circulation card (and plates) in one transaction.
+
+        An administrator can only send the document-sourced values read from the circulation card.
+        """
         if self.repository.get_by_id(data.id):
             raise CarIdAlreadyExistsException(data.id)
-
         if self.repository.get_by_vin(data.vin):
             raise CarVinAlreadyExistsException(data.vin)
-
         if self.repository.get_by_plate(data.plate):
             raise CarPlateAlreadyExistsException(data.plate)
+        associate = self.repository.get_associate_by_id(data.associate_id)
+        if not associate:
+            raise AssociateNotFoundException(data.associate_id)
 
-        associate = None
-        if data.associate_id is not None:
-            associate = self.repository.get_associate_by_id(data.associate_id)
-            if not associate:
-                raise AssociateNotFoundException(data.associate_id)
+        requested = [*data.analysis_ids, *data.manual_analysis_ids]
+        form_values = data.model_dump(include=_IDENTITY_FORM_FIELDS)
+        result = None
+        try:
+            analyses = self._lock_identity_analyses(requested, form_values, caller, manual=bool(data.manual_analysis_ids))
+            car = self.repository.add_car(
+                Car(
+                    id=data.id,
+                    status=CarStatus.AVAILABLE,
+                    **form_values,
+                    features={},
+                    details={"notes": data.notes} if data.notes else {},
+                ),
+                associate,
+            )
+            result = self.analysis_service.promote_analyses(
+                entity_type=DocumentEntityType.CAR,
+                entity_id=car.id,
+                analysis_ids=data.analysis_ids,
+                manual_analysis_ids=data.manual_analysis_ids,
+                allowed_types=set(_IDENTITY_DOCUMENT_TYPES),
+                final_values=section_final_values(
+                    DocumentEntityType.CAR,
+                    analyses.values(),
+                    form_values,
+                    {document.analysis_id: document.expiry_date for document in data.documents},
+                ),
+                caller=caller,
+            )
+            self.repository.commit()
+        except Exception as ex:
+            self.repository.rollback()
+            if result is not None:
+                rollback_promotion(result)
+            if isinstance(ex, IntegrityError):
+                duplicate = self._duplicate_error(ex, data)
+                if duplicate is not None:
+                    raise duplicate from ex
+            raise
 
-        car = Car(
-            id=data.id,
-            make=data.make,
-            model=data.model,
-            year=data.year,
-            color=data.color,
-            agency_color=data.agency_color,
-            status=CarStatus.AVAILABLE,
-            vin=data.vin,
-            plate=data.plate,
-            body_type=data.body_type,
-            engine_type=data.engine_type,
-            transmission=data.transmission,
-            engine_serial_number=data.engine_serial_number,
-            odometer=data.odometer,
-            doors_number=data.doors_number,
-            passengers_number=data.passengers_number,
-            unit_billing_value=data.unit_billing_value,
-            bill_number=data.bill_number,
-            battery_model=data.battery_model,
-            battery_serial_number=data.battery_serial_number,
-            battery_date=data.battery_date,
-            legal_owner_type=data.legal_owner_type,
-            legal_owner_name=data.legal_owner_name,
-            legal_owner_surnames=data.legal_owner_surnames,
-            is_financed_liquidated=data.is_financed_liquidated,
-            financing_agency=data.financing_agency,
-            financing_purchase_date=data.financing_purchase_date,
-            financing_term_months=data.financing_term_months,
-            financing_remaining_amount=data.financing_remaining_amount,
-            financing_contract_number=None if data.is_financed_liquidated else data.financing_contract_number,
-            features=data.features,
-            details=data.details,
-        )
+        finalize_promotion(result)
+        logger.info("Car %s created from its identity section by %s", car.id, caller.username)
+        return car
 
-        return self.repository.create_car(car, associate)
+    def _lock_identity_analyses(
+        self,
+        requested: list[uuid.UUID],
+        form_values: dict[str, Any],
+        caller: AuthUser,
+        *,
+        manual: bool,
+    ) -> dict[uuid.UUID, DocumentAnalysis]:
+        """Lock the analyses of the identity section and check its circulation card and the owner-only values."""
+        if manual and caller.role != Role.OWNER:
+            raise ManualEntryRequiresOwnerException
+        analyses = self.analysis_service.lock_section_analyses(requested)
+        cards = [i for i in requested if i in analyses and analyses[i].declared_type == DocumentType.CIRCULATION_CARD]
+        if len(cards) != 1:
+            raise SectionDocumentRequiredException(DocumentType.CIRCULATION_CARD.value, "identity")
+        locked = self.analysis_service.fields_requiring_owner(DocumentEntityType.CAR, form_values, analyses.values(), caller)
+        if locked:
+            raise FieldRequiresOwnerException(locked)
+        return analyses
+
+    @staticmethod
+    def _duplicate_error(ex: IntegrityError, data: CarIdentitySchema) -> PegazzoException | None:
+        diag = getattr(ex.orig, "diag", None)
+        if getattr(diag, "table_name", None) != Car.__tablename__:
+            return None
+        detail = getattr(diag, "message_detail", None) or ""
+        if "(vin)" in detail:
+            return CarVinAlreadyExistsException(data.vin)
+        if "(plate)" in detail:
+            return CarPlateAlreadyExistsException(data.plate)
+        if "(id)" in detail:
+            return CarIdAlreadyExistsException(data.id)
+        return None
 
     def update_car(self, car_id: str, data: CarUpdateSchema, user_role: str) -> Car:
         """Update a car partially (status excluded), re-validating uniqueness, dates and foreign keys.

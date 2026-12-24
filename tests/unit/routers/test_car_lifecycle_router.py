@@ -7,17 +7,14 @@ import pytest
 
 from app.models.contract import Contract
 from app.models.document import Document
-from tests.unit.routers.test_car_router import BASE_PAYLOAD
+from tests.unit.routers.test_car_router import seed_car
 
 ENDPOINT = "/pegazzo/management/cars"
 
 
 @pytest.fixture
 def created_car(authorized_client):
-    """Create CAR-001 through the API and return its id."""
-    response = authorized_client.post(ENDPOINT, json=BASE_PAYLOAD)
-    assert response.status_code == 201
-    return response.json()["id"]
+    return seed_car(authorized_client)
 
 
 @pytest.fixture

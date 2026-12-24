@@ -6,17 +6,14 @@ import pytest
 
 from app.models.car import Associate
 from tests.unit.conftest import IMAGES_PUBLIC_URL
-from tests.unit.routers.test_car_router import BASE_PAYLOAD
+from tests.unit.routers.test_car_router import BASE_PAYLOAD, seed_car
 
 ENDPOINT = "/pegazzo/management/cars"
 
 
 @pytest.fixture
 def created_car(authorized_client):
-    """Create CAR-001 through the API and return its id."""
-    response = authorized_client.post(ENDPOINT, json=BASE_PAYLOAD)
-    assert response.status_code == 201
-    return response.json()["id"]
+    return seed_car(authorized_client)
 
 
 def _future(days: int = 365) -> str:
@@ -57,7 +54,7 @@ class TestUpdateCar:
 
     def test_update_vin_already_used_by_another_car(self, authorized_client, created_car):
         other = {**BASE_PAYLOAD, "id": "CAR-002", "vin": "2HGBH41JXMN109187", "plate": "XYZ-9999"}
-        assert authorized_client.post(ENDPOINT, json=other).status_code == 201
+        seed_car(authorized_client, other)
 
         response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"vin": other["vin"]})
 
@@ -66,7 +63,7 @@ class TestUpdateCar:
 
     def test_update_plate_already_used_by_another_car(self, authorized_client, created_car):
         other = {**BASE_PAYLOAD, "id": "CAR-002", "vin": "2HGBH41JXMN109187", "plate": "XYZ-9999"}
-        assert authorized_client.post(ENDPOINT, json=other).status_code == 201
+        seed_car(authorized_client, other)
 
         response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"plate": other["plate"]})
 
@@ -299,7 +296,7 @@ class TestUpdateCar:
         assert response.status_code == 403
 
     def test_update_allowed_for_admin(self, admin_authorized_client):
-        admin_authorized_client.post(ENDPOINT, json=BASE_PAYLOAD)
+        seed_car(admin_authorized_client)
 
         response = admin_authorized_client.patch(f"{ENDPOINT}/CAR-001", json={"color": "Azul"})
 

@@ -5,6 +5,7 @@ import pytest
 
 from app.enum.crm import CarStatus
 from app.models.car import Car, Insurance
+from tests.unit.routers.test_car_router import seed_car
 
 COLLECTION = "/pegazzo/management/cars/{car_id}/policies"
 ITEM = "/pegazzo/management/cars/{car_id}/policies/{policy_id}"
@@ -318,36 +319,7 @@ class TestCarDetailPolicies:
     """The car detail lists its policies instead of the insurance block."""
 
     def test_detail_lists_each_policy_with_its_expiry_status(self, authorized_client):
-        authorized_client.post(
-            "/pegazzo/management/cars",
-            json={
-                "id": "CAR-9",
-                "make": "Toyota",
-                "model": "Corolla",
-                "year": "2024",
-                "color": "Blanco",
-                "bodyType": "Sedan",
-                "engineType": "Gasoline",
-                "transmission": "TA",
-                "vin": "1HGBH41JXMN109999",
-                "plate": "ABC-9999",
-                "engineSerialNumber": "ENG-1",
-                "odometer": 0,
-                "doorsNumber": 4,
-                "passengersNumber": 5,
-                "unitBillingValue": 300000,
-                "billNumber": "BILL-1",
-                "batteryModel": "B",
-                "batterySerialNumber": "BS",
-                "batteryDate": _date(30),
-                "legalOwnerName": "Juan",
-                "legalOwnerSurnames": "Pérez",
-                "isFinancedLiquidated": True,
-                "features": {},
-                "details": {},
-            },
-        )
-        authorized_client.car_repo.get_by_id("CAR-9").associate = []
+        seed_car(authorized_client, {"id": "CAR-9", "vin": "1HGBH41JXMN109999", "plate": "ABC-9999"})
         _create(authorized_client, car_id="CAR-9", origin="PLATFORM", expirationDate=_date(10))
         _create(authorized_client, car_id="CAR-9", origin="PARTICULAR", policyNumber="POL-002", expirationDate=_date(200))
 

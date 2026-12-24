@@ -263,7 +263,7 @@ An `analysis_id` is only usable by the user who created it; another user gets `4
 
 ### Error codes
 
-Errors keep the `{ "detail": "..." }` shape and add a stable `code` the frontend can rely on: `document_type_not_allowed`, `too_many_files`, `unsupported_content_type`, `empty_file`, `file_too_large`, `analysis_not_found`, `analysis_consumed`, `analysis_not_analyzed`, `analysis_file_missing`, `analysis_file_changed`, `analysis_duplicated`, `manual_entry_requires_owner`, `manual_entry_not_allowed`, `uploaded_file_mismatch`. The analysis endpoint adds the codes listed in its section below.
+Errors keep the `{ "detail": "..." }` shape and add a stable `code` the frontend can rely on: `document_type_not_allowed`, `too_many_files`, `unsupported_content_type`, `empty_file`, `file_too_large`, `analysis_not_found`, `analysis_consumed`, `analysis_not_analyzed`, `analysis_file_missing`, `analysis_file_changed`, `analysis_duplicated`, `manual_entry_requires_owner`, `manual_entry_not_allowed`, `uploaded_file_mismatch`, `section_document_required`. The analysis endpoint adds the codes listed in its section below.
 
 ### Calling the promotion from a section endpoint
 
@@ -463,7 +463,29 @@ RUN_GEMINI_INTEGRATION=1 GEMINI_SAMPLE_TYPE=ine GEMINI_SAMPLE_FILES="front.jpg;b
 
 ### Legal owner (`LegalOwnerType`)
 
-`legal_owner_type` is `PERSON` or `COMPANY` (PGZ-207). A person has `legal_owner_name` (given names) and `legal_owner_surnames`; a company has only `legal_owner_name`, its whole legal name with the legal form (up to 150 characters), and `legal_owner_surnames` is `null`. `POST /management/cars` defaults the type to `PERSON` and answers `422` when the surnames do not fit it. `PATCH` validates the resulting car: changing to `COMPANY` needs `legalOwnerSurnames: null` in the same request, changing to `PERSON` needs surnames, and any change of type needs `legalOwnerName` in the same request, otherwise `422` with code `legal_owner_invalid`. An analysis stored before the owner type existed is still accepted when it is validated again, without the owner prefill. The `ck_car_legal_owner_surnames_by_type` constraint enforces the same rule in the database. The folio prefix `PG` still comes from `legalOwnerIsPegazzo` in the folio endpoint.
+`legal_owner_type` is `PERSON` or `COMPANY` (PGZ-207). A person has `legal_owner_name` (given names) and `legal_owner_surnames`; a company has only `legal_owner_name`, its whole legal name with the legal form (up to 150 characters), and `legal_owner_surnames` is `null`. `POST /management/cars` requires the type and answers `422` when the surnames do not fit it. `PATCH` validates the resulting car: changing to `COMPANY` needs `legalOwnerSurnames: null` in the same request, changing to `PERSON` needs surnames, and any change of type needs `legalOwnerName` in the same request, otherwise `422` with code `legal_owner_invalid`. An analysis stored before the owner type existed is still accepted when it is validated again, without the owner prefill. The `ck_car_legal_owner_surnames_by_type` constraint enforces the same rule in the database. The folio prefix `PG` still comes from `legalOwnerIsPegazzo` in the folio endpoint.
+
+### Sectioned registration (PGZ-183)
+
+A car is registered section by section. `POST /management/cars` (`OWNER`, `ADMIN`) saves the identity section and creates the car in `AVAILABLE`:
+
+- Body: the identity fields (`id`, `make`, `model`, `year`, `color`, `vin`, `plate`, `bodyType`, `engineType`, `transmission`, `engineSerialNumber`, `odometer`, `doorsNumber`, optional `passengersNumber`), the legal owner (`legalOwnerType` required), `associateId`, optional `notes`, and the analyses of the section: `analysisIds`, `manualAnalysisIds` (owner only) and optional `documents: [{analysisId, expiryDate}]`.
+- Exactly one `circulation_card` among the analyses, plus optional `plates`; otherwise `400 section_document_required`. Any other type answers `400 document_type_not_allowed`.
+- The car, its documents and the consumed analyses are saved in one transaction (see the promotion section). The analyses are locked before the car is inserted; a duplicate `id`, `vin` or `plate` answers `400`, also when two requests race.
+- Each document keeps the saved values next to what was read (`final` in `extracted_fields`). Its expiry date is the `expiryDate` sent for it, otherwise the one read from the card; for manual entry, the one typed.
+- An `ADMIN` can only send the document-sourced values the card read with a trusted check, and cannot leave them empty (`passengersNumber` included); otherwise `403 field_requires_owner`. Manual entry is `403 manual_entry_requires_owner`.
+
+The invoice, financing, battery and passengers columns are nullable since the identity section does not fill them (migration `d7a3e5c1b9f4`; its downgrade fails listing the cars that have them empty). The invoice / financing and technical sections are PGZ-211.
+
+`GET /management/cars/{id}` returns `sections` with `complete` or `pending` for each section:
+
+| Section | Complete when |
+|---|---|
+| `identity` | The car has a `circulation_card` document (cars created before PGZ-183 show `pending`) |
+| `invoice` | Always `pending` until PGZ-211 |
+| `policies` | The car has at least one insurance policy |
+| `technical` | Always `pending` until PGZ-211 |
+| `photos` | The car has an agency image or photos |
 
 ### Colors
 

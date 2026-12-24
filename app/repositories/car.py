@@ -59,19 +59,11 @@ class CarRepository(DBRepository):
         """Retrieve an associate by id."""
         return self.db.query(Associate).filter(Associate.id == associate_id).first()
 
-    def create_car(self, car: Car, associate: Associate | None) -> Car:
-        """Create a new car, optionally linking an associate."""
-        try:
-            if associate:
-                car.associate.append(associate)
-            self.db.add(car)
-            self.db.commit()
-            self.db.refresh(car)
-        except Exception as ex:
-            self.db.rollback()
-            logger.error("Error creating car %s due to: %s", car.id, ex, exc_info=True)
-            raise DBOperationError("Error creating car in the database") from ex
-
+    def add_car(self, car: Car, associate: Associate) -> Car:
+        """Add a new car linked to its associate; only flushed, the caller commits or rolls back."""
+        car.associate.append(associate)
+        self.db.add(car)
+        self.db.flush()
         return car
 
     def update_car(self, car: Car) -> Car:

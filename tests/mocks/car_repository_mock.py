@@ -28,6 +28,7 @@ class CarRepositoryMock:
         self.contracts: list[Contract] = []
         self.history_car_ids: set[str] = set()
         self.hard_deleted_ids: list[str] = []
+        self.pending_cars: list[Car] = []
 
     def reset(self):
         """Reset the mock state to its initial values."""
@@ -39,6 +40,7 @@ class CarRepositoryMock:
         self.contracts = []
         self.history_car_ids = set()
         self.hard_deleted_ids = []
+        self.pending_cars = []
 
     def get_by_id(self, car_id: str) -> Car | None:
         """Return the car with the given ID, or None."""
@@ -79,10 +81,21 @@ class CarRepositoryMock:
         """Return the associate with the given ID, or None."""
         return next((a for a in self.associates if a.id == associate_id), None)
 
-    def create_car(self, car: Car, _associate: Associate | None) -> Car:
-        """Append the car to the in-memory list and return it."""
+    def add_car(self, car: Car, associate: Associate) -> Car:
+        """Append the car linked to its associate; it is dropped again by ``rollback``."""
+        car.associate = [associate]
         self.cars.append(car)
+        self.pending_cars.append(car)
         return car
+
+    def commit(self) -> None:
+        """Keep the cars added since the last commit."""
+        self.pending_cars = []
+
+    def rollback(self) -> None:
+        """Drop the cars added since the last commit."""
+        self.cars = [c for c in self.cars if c not in self.pending_cars]
+        self.pending_cars = []
 
     def filter_cars(
         self,
