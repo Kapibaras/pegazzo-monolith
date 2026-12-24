@@ -3,11 +3,12 @@ import pytest
 from app.documents.extraction.base import ExtractionResult
 from app.documents.registry import get_doc_type_spec
 from app.documents.validation import NON_BLOCKING_REASONS, validate_level1
-from app.documents.validation.engine import FieldResult, Level1Result
+from app.documents.validation.engine import FieldResult, Level1Result, key_fields_of
 from app.enum.document import ExpirySource, FieldCheck, ValidationReason
 
 CIRCULATION_CARD = {
     "document_type": "TARJETA DE CIRCULACION",
+    "owner_type": "PERSON",
     "owner_name": "GABRIELA FLORES RUIZ",
     "owner_given_name": "GABRIELA",
     "owner_surnames": "FLORES RUIZ",
@@ -195,6 +196,19 @@ class TestMissingAndUnreadable:
 
         assert result.fields["curp"].reason is ValidationReason.MISSING
 
+    def test_owner_name_parts_are_missing_only_for_a_person_owner(self):
+        person = validate_level1(
+            _extraction({**CIRCULATION_CARD, "owner_given_name": None}, "circulation_card"),
+            "circulation_card",
+        )
+        company = validate_level1(
+            _extraction({**CIRCULATION_CARD, "owner_type": "COMPANY", "owner_given_name": None}, "circulation_card"),
+            "circulation_card",
+        )
+
+        assert person.fields["owner_given_name"].reason is ValidationReason.MISSING
+        assert company.fields["owner_given_name"].reason is ValidationReason.NOT_PRESENT
+
     @pytest.mark.parametrize("printed", ["NA", "n/a", "S/P", "No aplica", "SIN  PLACAS"])
     def test_not_applicable_marker_counts_as_absent(self, printed):
         result = validate_level1(_extraction({**INSURANCE_POLICY, "plates": printed}, "insurance_policy"), "insurance_policy")
@@ -362,3 +376,31 @@ class TestSerialization:
 
     def test_empty_dict(self):
         assert Level1Result.from_dict({}) == Level1Result(fields={}, reasons=[])
+
+
+OWNER_VALIDATION = {
+    "key_fields": ["plate", "owner_type"],
+    "key_fields_when": {"field": "owner_type", "values": {"PERSON": ["given_name"], "COMPANY": ["legal_name"]}},
+}
+
+
+class TestConditionalKeyFields:
+    """Key fields that depend on the trusted value of another field."""
+
+    @pytest.mark.parametrize(
+        ("selector", "expected"),
+        [
+            (FieldResult("PERSON", FieldCheck.PASS), ["plate", "owner_type", "given_name"]),
+            (FieldResult("COMPANY", FieldCheck.PASS), ["plate", "owner_type", "legal_name"]),
+            (FieldResult("TRUST", FieldCheck.FAIL, reason=ValidationReason.FORMAT), ["plate", "owner_type"]),
+        ],
+        ids=["person", "company", "untrusted"],
+    )
+    def test_key_fields_follow_the_selector(self, selector, expected):
+        assert key_fields_of(OWNER_VALIDATION, {"owner_type": selector}) == expected
+
+    def test_without_selector_value_only_the_fixed_key_fields(self):
+        assert key_fields_of(OWNER_VALIDATION, {}) == ["plate", "owner_type"]
+
+    def test_type_without_conditional_key_fields(self):
+        assert key_fields_of({"key_fields": ["vin"]}, {}) == ["vin"]

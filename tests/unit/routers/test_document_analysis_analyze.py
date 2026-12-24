@@ -35,6 +35,7 @@ ETAG = '"etag-of-the-analyzed-read"'
 VIN = "MR2BF8C30P0014382"
 CIRCULATION_CARD = {
     "document_type": "TARJETA DE CIRCULACION",
+    "owner_type": "PERSON",
     "owner_name": "FLORES RUIZ GABRIELA",
     "owner_given_name": "GABRIELA",
     "owner_surnames": "FLORES RUIZ",

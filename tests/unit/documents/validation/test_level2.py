@@ -10,6 +10,7 @@ VIN = "MR2BF8C30P0014382"
 CATALOG = [(1, "Quálitas"), (2, "AXA Seguros")]
 CIRCULATION_CARD = {
     "document_type": "TARJETA DE CIRCULACION",
+    "owner_type": "PERSON",
     "owner_name": "FLORES RUIZ GABRIELA",
     "owner_given_name": "GABRIELA",
     "owner_surnames": "FLORES RUIZ",
@@ -26,6 +27,14 @@ CIRCULATION_CARD = {
     "validity": "15/03/2027",
     "issuing_office": "MONTERREY",
     "state": "NUEVO LEON",
+}
+COMPANY_CARD = {
+    **CIRCULATION_CARD,
+    "owner_type": "COMPANY",
+    "owner_name": "TRANSPORTES DEL NORTE SA DE CV",
+    "owner_given_name": None,
+    "owner_surnames": None,
+    "rfc": "TNO060210AB2",
 }
 INVOICE_LETTER = {
     "document_type": "CARTA FACTURA",
@@ -134,6 +143,7 @@ class TestCirculationCard:
             "model": "YARIS",
             "year": "2023",
             "passengers_number": "5",
+            "legal_owner_type": "PERSON",
             "legal_owner_name": "GABRIELA",
             "legal_owner_surnames": "FLORES RUIZ",
         }
@@ -178,6 +188,66 @@ class TestCirculationCard:
 
     def test_validity_word_has_no_expiry_date(self):
         assert _validate({**CIRCULATION_CARD, "validity": "CONDICIONADA"}, "circulation_card", "car").expiry_date is None
+
+
+class TestCirculationCardOwnerType:
+    """Key fields, RFC consistency and prefill of the card owner by owner type."""
+
+    def test_company_card_is_accepted_with_the_legal_name_and_no_surnames(self):
+        result = _validate(COMPANY_CARD, "circulation_card", "car")
+
+        assert result.acceptable
+        assert result.prefill["legal_owner_type"] == "COMPANY"
+        assert result.prefill["legal_owner_name"] == "TRANSPORTES DEL NORTE SA DE CV"
+        assert "legal_owner_surnames" not in result.prefill
+        assert _codes(result) == []
+
+    def test_company_card_without_legal_name_is_rejected(self):
+        result = _validate({**COMPANY_CARD, "owner_name": None}, "circulation_card", "car")
+
+        assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
+        assert result.rejected_fields == ["owner_name"]
+
+    def test_card_without_owner_type_is_rejected(self):
+        result = _validate({**CIRCULATION_CARD, "owner_type": None}, "circulation_card", "car")
+
+        assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
+        assert result.rejected_fields == ["owner_type"]
+
+    def test_card_stored_before_the_owner_type_is_still_accepted(self):
+        extraction = _extraction(CIRCULATION_CARD, "circulation_card")
+        level1 = validate_level1(extraction, "circulation_card")
+        old_shape = Level1Result(
+            fields={name: result for name, result in level1.fields.items() if name != "owner_type"},
+            reasons=level1.reasons,
+        )
+
+        result = validate_level2(old_shape, extraction, "circulation_card", entity_type="car")
+
+        assert result.acceptable
+        assert "legal_owner_type" not in result.prefill
+
+    def test_unknown_owner_type_fails_the_card(self):
+        result = _validate({**CIRCULATION_CARD, "owner_type": "TRUST"}, "circulation_card", "car")
+
+        assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
+        assert result.rejected_fields == ["owner_type"]
+
+    @pytest.mark.parametrize(
+        ("card", "rfc"),
+        [(CIRCULATION_CARD, "TNO060210AB2"), (COMPANY_CARD, "FORG850315AB7")],
+    )
+    def test_rfc_that_contradicts_the_owner_type_rejects_the_card(self, card, rfc):
+        result = _validate({**card, "rfc": rfc}, "circulation_card", "car")
+
+        assert result.rejection_reason is RejectionReason.VALIDATION_FAILED
+        assert result.rejected_fields == ["owner_type"]
+
+    def test_person_owner_with_a_digit_in_the_name_is_warned(self):
+        result = _validate({**CIRCULATION_CARD, "owner_given_name": "GABR1ELA"}, "circulation_card", "car")
+
+        assert result.acceptable is False
+        assert result.rejected_fields == ["owner_given_name"]
 
 
 class TestCirculationCardOwnerIds:
@@ -521,7 +591,11 @@ class TestContract:
     """Serializable output for the analysis endpoint."""
 
     def test_to_dict(self):
-        result = _validate({**CIRCULATION_CARD, "vin": "MR2BF8C30P0014362", "rfc": "CLV060210214"}, "circulation_card", "car")
+        result = _validate(
+            {**COMPANY_CARD, "vin": "MR2BF8C30P0014362", "rfc": "CLV060210214"},
+            "circulation_card",
+            "car",
+        )
 
         data = result.to_dict()
         failed = [warning for warning in data["warnings"] if warning["code"] != "field_unverified"]

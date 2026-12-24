@@ -9,6 +9,7 @@ from app.errors.car import (
     CarFinancingDataRequiredException,
     CarHasActiveAssignmentException,
     CarIdAlreadyExistsException,
+    CarLegalOwnerInvalidException,
     CarMustBeArchivedException,
     CarNotArchivedException,
     CarNotFoundException,
@@ -35,6 +36,7 @@ from app.schemas.user import ActionSuccess
 from app.services.car_insurance_policy import to_policy_schema
 from app.services.uploads import verify_new_images
 from app.storage import r2
+from app.utils.car import legal_owner_error
 from app.utils.dates import compute_expiry_status
 from app.utils.logging_config import logger
 
@@ -117,6 +119,7 @@ class CarService:
             battery_model=car.battery_model,
             battery_serial_number=car.battery_serial_number,
             battery_date=car.battery_date,
+            legal_owner_type=car.legal_owner_type,
             legal_owner_name=car.legal_owner_name,
             legal_owner_surnames=car.legal_owner_surnames,
             is_financed_liquidated=car.is_financed_liquidated,
@@ -206,6 +209,7 @@ class CarService:
             battery_model=data.battery_model,
             battery_serial_number=data.battery_serial_number,
             battery_date=data.battery_date,
+            legal_owner_type=data.legal_owner_type,
             legal_owner_name=data.legal_owner_name,
             legal_owner_surnames=data.legal_owner_surnames,
             is_financed_liquidated=data.is_financed_liquidated,
@@ -235,6 +239,17 @@ class CarService:
         locked, changes = protected_changes(user_role, "car", changes, car)
         if locked:
             raise FieldRequiresOwnerException(locked)
+
+        owner_error = legal_owner_error(
+            changes.get("legal_owner_type", car.legal_owner_type),
+            changes.get("legal_owner_surnames", car.legal_owner_surnames),
+        )
+        if owner_error:
+            raise CarLegalOwnerInvalidException(owner_error)
+
+        new_type = changes.get("legal_owner_type", car.legal_owner_type)
+        if new_type != car.legal_owner_type and "legal_owner_name" not in changes:
+            raise CarLegalOwnerInvalidException("legalOwnerName is required when legalOwnerType changes")
 
         if data.vin is not None and self.repository.get_by_vin(data.vin, exclude_id=car.id):
             raise CarVinAlreadyExistsException(data.vin)

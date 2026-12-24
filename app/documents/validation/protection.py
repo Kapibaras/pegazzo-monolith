@@ -97,7 +97,7 @@ def registration_locks(
     catalog = list(insurer_catalog)
     entries: dict[str, list[tuple[FieldLock, Any]]] = {}
     for declared_type, fields in analyses:
-        for form_field, source in form_mapping(declared_type, entity_type).items():
+        for form_field, source in form_mapping(declared_type, entity_type, fields).items():
             entries.setdefault(form_field, []).append(_field_lock(form_field, source, fields, catalog))
     locks: dict[str, tuple[FieldLock, Any]] = {}
     for form_field, field_entries in entries.items():

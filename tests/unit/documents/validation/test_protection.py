@@ -33,6 +33,7 @@ def _card(**overrides: FieldResult) -> tuple[str, dict[str, FieldResult]]:
         "model_line": _passed("COROLLA"),
         "year": _passed("2022"),
         "passengers": FieldResult(None, FieldCheck.UNVERIFIED, reason=ValidationReason.NOT_PRESENT),
+        "owner_type": _passed("PERSON"),
         "owner_given_name": _passed("ANA"),
         "owner_surnames": _passed("PEREZ SOTO"),
         **overrides,

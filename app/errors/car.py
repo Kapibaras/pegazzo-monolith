@@ -149,6 +149,13 @@ class CarFinancingDataRequiredException(PegazzoException):
         )
 
 
+class CarLegalOwnerInvalidException(PegazzoException):
+    """Exception raised when a car ends up with surnames that do not fit its legal owner type."""
+
+    def __init__(self, detail: str):
+        super().__init__(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail, code="legal_owner_invalid")
+
+
 class CarStatusNotAssignableException(PegazzoException):
     """Exception raised when the status endpoint receives ARCHIVED, which only the archive endpoint sets."""
 

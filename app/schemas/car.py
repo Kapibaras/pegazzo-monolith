@@ -7,10 +7,10 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 from pydantic.alias_generators import to_camel
 
 from app.enum.balance import SortOrder
-from app.enum.crm import CarSortBy, CarStatus, CarTransmission, DocumentExpiryStatus
+from app.enum.crm import CarSortBy, CarStatus, CarTransmission, DocumentExpiryStatus, LegalOwnerType
 from app.schemas.car_insurance_policy import CarInsurancePolicySchema
 from app.schemas.types import RequestUTCDatetime
-from app.utils.car import CAR_COLORS, canonical_car_color, normalize_agency_color
+from app.utils.car import CAR_COLORS, canonical_car_color, legal_owner_error, normalize_agency_color
 
 _CAMEL = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
@@ -35,6 +35,8 @@ AgencyColor = Annotated[str, AfterValidator(_validate_agency_color)]
 _COLOR_DESCRIPTION = f"One of: {', '.join(CAR_COLORS)} (accents and case are ignored; the canonical value is stored)"
 _AGENCY_COLOR_DESCRIPTION = "Color name used by the agency, stored with capitalized words (`gris plata` -> `Gris Plata`)"
 _TRANSMISSION_DESCRIPTION = "TM (manual), TA (automatic) or TA_CVT (automatic CVT)"
+_LEGAL_OWNER_TYPE_DESCRIPTION = "PERSON (name and surnames) or COMPANY (legal name only)"
+_LEGAL_OWNER_NAME_DESCRIPTION = "Given name(s) of a PERSON, or the whole legal name of a COMPANY with its legal form"
 
 
 class CarSchema(BaseModel):
@@ -71,8 +73,14 @@ class CarSchema(BaseModel):
     battery_date: RequestUTCDatetime
 
     # Owner
-    legal_owner_name: str = Field(..., min_length=1, max_length=50)
-    legal_owner_surnames: str = Field(..., min_length=1, max_length=100)
+    legal_owner_type: LegalOwnerType = Field(default=LegalOwnerType.PERSON, description=_LEGAL_OWNER_TYPE_DESCRIPTION)
+    legal_owner_name: str = Field(..., min_length=1, max_length=150, description=_LEGAL_OWNER_NAME_DESCRIPTION)
+    legal_owner_surnames: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description="Required for a PERSON; must be null or absent for a COMPANY",
+    )
 
     # Financing
     is_financed_liquidated: bool = Field(..., description="True if the financing is fully paid off")
@@ -111,6 +119,14 @@ class CarSchema(BaseModel):
                 )
         return self
 
+    @model_validator(mode="after")
+    def check_legal_owner_fields(self) -> "CarSchema":
+        """Require surnames for a person owner and reject them for a company owner."""
+        message = legal_owner_error(self.legal_owner_type, self.legal_owner_surnames)
+        if message:
+            raise ValueError(message)
+        return self
+
     # Associate (optional)
     associate_id: int | None = Field(default=None, description="FK to associate table")
 
@@ -118,6 +134,7 @@ class CarSchema(BaseModel):
 # Nullable car columns: sending an explicit null in a PATCH clears them. Any other field cannot be null.
 CLEARABLE_CAR_FIELDS = frozenset(
     {
+        "legal_owner_surnames",
         "financing_agency",
         "financing_purchase_date",
         "financing_term_months",
@@ -162,9 +179,15 @@ class CarUpdateSchema(BaseModel):
     battery_serial_number: str | None = Field(default=None, min_length=1, max_length=30)
     battery_date: RequestUTCDatetime | None = Field(default=None)
 
-    # Owner
-    legal_owner_name: str | None = Field(default=None, min_length=1, max_length=50)
-    legal_owner_surnames: str | None = Field(default=None, min_length=1, max_length=100)
+    # Owner (validated against the resulting car state in the service)
+    legal_owner_type: LegalOwnerType | None = Field(default=None, description=_LEGAL_OWNER_TYPE_DESCRIPTION)
+    legal_owner_name: str | None = Field(default=None, min_length=1, max_length=150, description=_LEGAL_OWNER_NAME_DESCRIPTION)
+    legal_owner_surnames: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description="Required for a PERSON; send null when changing to a COMPANY",
+    )
 
     # Financing (validated against the resulting car state in the service)
     is_financed_liquidated: bool | None = Field(default=None)
@@ -328,8 +351,9 @@ class CarResponseSchema(BaseModel):
     battery_model: str
     battery_serial_number: str
     battery_date: Any
+    legal_owner_type: LegalOwnerType
     legal_owner_name: str
-    legal_owner_surnames: str
+    legal_owner_surnames: str | None = None
     is_financed_liquidated: bool
     financing_agency: str | None = None
     financing_purchase_date: Any | None = None
@@ -407,8 +431,9 @@ class CarDetailResponseSchema(BaseModel):
     battery_model: str
     battery_serial_number: str
     battery_date: Any
+    legal_owner_type: LegalOwnerType
     legal_owner_name: str
-    legal_owner_surnames: str
+    legal_owner_surnames: str | None = None
     is_financed_liquidated: bool
     financing_agency: str | None = None
     financing_purchase_date: Any | None = None

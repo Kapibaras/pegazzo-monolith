@@ -27,6 +27,13 @@ class CarStatus(StrEnum):
     ARCHIVED = "ARCHIVED"
 
 
+class LegalOwnerType(StrEnum):
+    """Enum for the legal owner of a car: a person (name and surnames) or a company (legal name only)."""
+
+    PERSON = "PERSON"
+    COMPANY = "COMPANY"
+
+
 class CarTransmission(StrEnum):
     """Enum for car transmission: manual, automatic and automatic CVT."""
 
