@@ -8,19 +8,97 @@
   "has_expiry": true,
   "ai_analyzable": true,
   "max_pages": 5,
-  "fields": {},
-  "expected_fields": [],
-  "optional_fields": [],
+  "document_label": "Mexican driver's license (licencia de conducir / licencia para conducir) issued by a state",
+  "expected_doc_type": "licencia de conducir",
+  "expiry_field": "expiry_date",
+  "fields": {
+    "document_type": "type of document",
+    "issuing_state": "state that issued the license (e.g. NUEVO LEON, CIUDAD DE MEXICO), from the header or the logos",
+    "license_number": "license number (Licencia No. / numero de licencia), as printed",
+    "license_type": "license type or class letter (TIPO A, B, C, E...)",
+    "full_name": "full name of the holder as printed (given names and surnames)",
+    "curp": "CURP of the holder, empty if not printed",
+    "rfc": "RFC of the holder, empty if not printed",
+    "birth_date": "date of birth (fecha de nacimiento), empty if not printed",
+    "issue_date": "issue date (expedicion / fecha de expedicion), date only as printed",
+    "expiry_date": "expiry date (vigencia / vencimiento) as printed; the word PERMANENTE when the license does not expire",
+    "address": "address of the holder as printed, empty if not printed"
+  },
+  "expected_fields": [
+    "document_type",
+    "issuing_state",
+    "license_number",
+    "full_name",
+    "expiry_date"
+  ],
+  "optional_fields": [
+    "license_type",
+    "curp",
+    "rfc",
+    "birth_date",
+    "issue_date",
+    "address"
+  ],
   "validation": {
-    "key_fields": [],
-    "rules": {},
-    "consistency": [],
-    "cross_checks": []
+    "key_fields": [
+      "license_number",
+      "full_name"
+    ],
+    "rules": {
+      "license_number": [
+        "regex:[A-Z0-9]{5,20}"
+      ],
+      "full_name": [
+        "person_name"
+      ],
+      "curp": [
+        "curp"
+      ],
+      "birth_date": [
+        "date"
+      ],
+      "issue_date": [
+        "date"
+      ],
+      "expiry_date": [
+        "date"
+      ]
+    },
+    "consistency": [
+      {
+        "check": "curp_birth_date",
+        "fields": [
+          "curp",
+          "birth_date"
+        ]
+      },
+      {
+        "check": "dates_in_order",
+        "fields": [
+          "issue_date",
+          "expiry_date"
+        ]
+      }
+    ],
+    "cross_checks": [
+      {
+        "field": "full_name",
+        "compare": "name",
+        "siblings": {
+          "ine": "full_name"
+        },
+        "entity": [
+          "name",
+          "surnames"
+        ]
+      }
+    ]
   },
   "form_mapping": {},
   "acceptance": {
     "min_expected_filled": 1.0,
     "min_accuracy": 0.9,
     "max_validation_failures": 0
-  }
+  },
+  "extra_instructions": "The license may come as front and back in one or two pages, or as a phone photo. The front has the photo, name, license number, type and dates; the back may have the birth date, blood type and emergency phone. When the dates have no readable label, the later one is the expiry (vigencia) and the earlier one the issue date. Do not take the license number from the QR code, the barcode or the payment folio (folio de pago)."
 }

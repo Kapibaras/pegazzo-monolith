@@ -1,7 +1,10 @@
+from datetime import datetime
+
 import pytest
 
 from app.documents.extraction.base import ExtractionResult
 from app.documents.validation import FieldResult, Level1Result, validate_level1, validate_level2
+from app.documents.validation.level2 import _too_old
 from app.enum.document import ExpirySource, FieldCheck, RejectionReason, ValidationReason, ValidationWarningCode
 
 UNVERIFIED = ValidationWarningCode.FIELD_UNVERIFIED
@@ -642,3 +645,132 @@ class TestContract:
         assert data["acceptable"] is False
         assert data["rejection_reason"] == "wrong_document"
         assert data["prefill"] == {}
+
+
+DRIVER_LICENSE = {
+    "document_type": "LICENCIA DE CONDUCIR",
+    "issuing_state": "NUEVO LEON",
+    "license_number": "7310452",
+    "license_type": "C",
+    "full_name": "GLORIA HERNANDEZ GARCIA",
+    "curp": "HEGG560427MVZRRL04",
+    "birth_date": "27/04/1956",
+    "issue_date": "15/01/2025",
+    "expiry_date": "15/01/2028",
+}
+PROOF_OF_ADDRESS = {
+    "document_type": "RECIBO DE AGUA",
+    "issuer": "AGUA Y DRENAJE DE MONTERREY",
+    "holder_name": "GLORIA HERNANDEZ GARCIA",
+    "address": "C. JUAREZ 12, CENTRO, MONTERREY NL",
+    "postal_code": "64000",
+    "issue_date": "10/07/2026",
+    "total_amount": "950.00",
+}
+AMORTIZATION_TABLE = {
+    "document_type": "TABLA DE AMORTIZACION",
+    "financier": "BANCO EJEMPLO",
+    "payment_frequency": "MONTHLY",
+    "number_of_payments": "36",
+}
+
+
+class TestDriverLicense:
+    """A license is accepted with its number and name; its expiry comes from the expiry date."""
+
+    def test_accepted_with_its_expiry(self):
+        result = _validate(DRIVER_LICENSE, "driver_license", "driver")
+
+        assert result.acceptable
+        assert result.expiry_date == "2028-01-15"
+        assert result.prefill == {}
+
+    def test_permanent_license_has_no_expiry(self):
+        result = _validate({**DRIVER_LICENSE, "expiry_date": "PERMANENTE"}, "driver_license", "driver")
+
+        assert result.acceptable
+        assert result.expiry_date is None
+
+    def test_without_number_is_rejected(self):
+        result = _validate({**DRIVER_LICENSE, "license_number": None}, "driver_license", "driver")
+
+        assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
+        assert result.rejected_fields == ["license_number"]
+
+    def test_name_different_from_the_ine_is_rejected(self):
+        ine = {"ine": validate_level1(_extraction(INE, "ine"), "ine")}
+
+        result = _validate({**DRIVER_LICENSE, "full_name": "GABRIELA FLORES RUIZ"}, "driver_license", "driver", siblings=ine)
+
+        assert result.rejection_reason is RejectionReason.CROSS_CHECK_CONFLICT
+        assert result.rejected_fields == ["full_name"]
+
+
+class TestProofOfAddress:
+    """A bill older than its maximum age is accepted with a warning."""
+
+    @pytest.fixture(autouse=True)
+    def today(self, monkeypatch):
+        class Today(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 9, 1, tzinfo=tz)
+
+        monkeypatch.setattr("app.documents.validation.level2.datetime", Today)
+
+    def test_recent_bill_has_no_warning(self):
+        result = _validate(PROOF_OF_ADDRESS, "proof_of_address", "driver")
+
+        assert result.acceptable
+        assert _dicts(result) == []
+
+    def test_old_bill_is_accepted_with_a_warning(self):
+        result = _validate({**PROOF_OF_ADDRESS, "issue_date": "01/05/2026"}, "proof_of_address", "driver")
+
+        assert result.acceptable
+        assert _dicts(result) == [{"code": "document_too_old", "field": "issue_date", "form_fields": []}]
+
+    @pytest.mark.parametrize(("issue_date", "warned"), [("2026-06-03", False), ("2026-06-02", True)])
+    def test_warning_starts_after_the_maximum_age(self, issue_date, warned):
+        fields = {"issue_date": FieldResult(issue_date, FieldCheck.PASS)}
+
+        assert bool(_too_old({"field": "issue_date", "days": 90}, fields)) is warned
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {},
+            {"issue_date": FieldResult("2020-01-01", FieldCheck.UNVERIFIED)},
+            {"issue_date": FieldResult("2020-01-01", FieldCheck.FAIL)},
+            {"issue_date": FieldResult("ENERO 2020", FieldCheck.PASS)},
+        ],
+    )
+    def test_untrusted_or_missing_date_has_no_age_warning(self, fields):
+        assert _too_old({"field": "issue_date", "days": 90}, fields) == []
+
+    def test_without_address_is_rejected(self):
+        result = _validate({**PROOF_OF_ADDRESS, "address": None}, "proof_of_address", "driver")
+
+        assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
+
+
+class TestAmortizationTable:
+    """The table fills the financier and the term of the car financing."""
+
+    def test_prefills_the_financier_and_the_term(self):
+        result = _validate(AMORTIZATION_TABLE, "amortization_table", "car")
+
+        assert result.acceptable
+        assert result.prefill == {"financing_agency": "BANCO EJEMPLO", "financing_term_months": "36"}
+
+    @pytest.mark.parametrize("frequency", ["BIWEEKLY", "WEEKLY", "OTHER", None])
+    def test_term_is_not_prefilled_unless_the_payments_are_monthly(self, frequency):
+        result = _validate({**AMORTIZATION_TABLE, "payment_frequency": frequency}, "amortization_table", "car")
+
+        assert result.acceptable
+        assert result.prefill == {"financing_agency": "BANCO EJEMPLO"}
+
+    def test_without_number_of_payments_is_rejected(self):
+        result = _validate({**AMORTIZATION_TABLE, "number_of_payments": None}, "amortization_table", "car")
+
+        assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS

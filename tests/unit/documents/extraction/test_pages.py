@@ -24,7 +24,7 @@ class TestPageStrategyPerType:
     @pytest.mark.parametrize(
         ("doc_type", "total", "expected"),
         [
-            ("amortization_table", 6, [0]),
+            ("amortization_table", 6, [0, 5]),
             ("credit_contract", 8, [0, 1, 7]),
             ("insurance_policy", 7, [0, 1]),
             ("ine", 2, [0, 1]),

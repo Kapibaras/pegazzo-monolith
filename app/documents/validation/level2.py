@@ -1,10 +1,11 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from app.documents.extraction.base import ExtractionResult
 from app.documents.registry import get_doc_type_spec
-from app.documents.validation.acceptance import evaluate_acceptance, expiry_date
+from app.documents.validation.acceptance import ISO_DATE, evaluate_acceptance, expiry_date
 from app.documents.validation.consistency import distrusted_fields, inconsistent_key_fields
 from app.documents.validation.cross_checks import run_cross_checks
 from app.documents.validation.engine import TRUSTED_CHECKS, FieldResult, Level1Result, key_fields_of
@@ -88,6 +89,18 @@ def _with_form_fields(warnings: list[ValidationWarning], mapping: Mapping[str, A
     return [replace(warning, form_fields=tuple(filled_by.get(warning.field or "", []))) for warning in warnings]
 
 
+def _too_old(max_age: Mapping[str, Any] | None, fields: Mapping[str, FieldResult]) -> list[ValidationWarning]:
+    if not max_age:
+        return []
+    result = fields.get(max_age["field"])
+    if result is None or result.check not in TRUSTED_CHECKS or not ISO_DATE.fullmatch(str(result.value)):
+        return []
+    oldest = datetime.now(UTC).date() - timedelta(days=max_age["days"])
+    if date.fromisoformat(result.value) >= oldest:
+        return []
+    return [ValidationWarning(ValidationWarningCode.DOCUMENT_TOO_OLD, max_age["field"])]
+
+
 def _distrust_inconsistent(level1: Level1Result, consistency: list[dict]) -> dict[str, FieldResult]:
     trusted = {name: result.value for name, result in level1.fields.items() if result.check in TRUSTED_CHECKS}
     fields = dict(level1.fields)
@@ -114,7 +127,8 @@ def validate_level2(
     `distrust` field, if any, is not prefilled nor cross-checked. A cross-check conflict rejects the document
     (`cross_check_conflict`). Only failures and unverified values of fields that fill the form are warned, plus
     a code (CURP) that does not start with the initials of the read names (`name_initials_mismatch`, a warning
-    only). A document that is not acceptable gets no prefill and no warnings.
+    only) and a date older than the `max_age` of the type (`document_too_old`, a warning only). A document that
+    is not acceptable gets no prefill and no warnings.
     """
     spec = get_doc_type_spec(declared_type) or {}
     validation = spec.get("validation", {})
@@ -138,6 +152,7 @@ def validate_level2(
             ValidationWarning(ValidationWarningCode.NAME_INITIALS_MISMATCH, field)
             for field in name_initials_mismatches(validation.get("name_initials", []), fields)
         )
+        warnings.extend(_too_old(validation.get("max_age"), fields))
         warnings = _with_form_fields(warnings, mapping)
     return AnalysisValidationResult(
         fields=fields,

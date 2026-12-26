@@ -694,8 +694,10 @@ class TestPreconditions:
 
     def test_type_without_extraction_fields_yet(self, authorized_client):
         analysis = _analysis(authorized_client, "driver_license")
+        empty = {"ai_analyzable": True, "fields": {}}
 
-        response = authorized_client.post(URL, json=_body(analysis, "driver"))
+        with patch("app.services.document_analysis.get_doc_type_spec", return_value=empty):
+            response = authorized_client.post(URL, json=_body(analysis, "driver"))
 
         assert response.status_code == 400
         assert response.json()["code"] == "document_type_not_analyzable"
