@@ -118,7 +118,7 @@ def validate_level2(
     """
     spec = get_doc_type_spec(declared_type) or {}
     validation = spec.get("validation", {})
-    key_fields = key_fields_of(validation, level1.fields)
+    key_fields = [name for name in key_fields_of(validation, level1.fields) if name in level1.fields]
     fields = _distrust_inconsistent(level1, validation.get("consistency", []))
     fields, conflicts = run_cross_checks(validation.get("cross_checks", []), fields, key_fields, siblings or {}, entity)
     trusted = {name: result.value for name, result in level1.fields.items() if result.check in TRUSTED_CHECKS}

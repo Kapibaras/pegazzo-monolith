@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from botocore.exceptions import ClientError
@@ -333,7 +334,8 @@ class TestSections:
     """GET /management/cars/{car_id} reports the completeness of each section."""
 
     def _sections(self, client, car_id: str = "CAR-001") -> dict:
-        return client.get(f"{ENDPOINT}/{car_id}").json()["sections"]
+        with patch("app.services.car.r2.generate_document_read_url", return_value="https://r2.example/doc"):
+            return client.get(f"{ENDPOINT}/{car_id}").json()["sections"]
 
     def test_after_the_identity_section(self, authorized_client):
         authorized_client.post(ENDPOINT, json=identity_body(authorized_client))

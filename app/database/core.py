@@ -7,6 +7,7 @@ engine = create_engine(
     DATABASE_URL,
     echo=DEBUG,
     pool_pre_ping=True,
+    hide_parameters=True,
     connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {},
 )
 

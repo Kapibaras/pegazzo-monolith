@@ -214,6 +214,19 @@ class TestCirculationCardOwnerType:
         assert result.rejection_reason is RejectionReason.MISSING_KEY_FIELDS
         assert result.rejected_fields == ["owner_type"]
 
+    def test_card_stored_before_the_owner_type_is_still_accepted(self):
+        extraction = _extraction(CIRCULATION_CARD, "circulation_card")
+        level1 = validate_level1(extraction, "circulation_card")
+        old_shape = Level1Result(
+            fields={name: result for name, result in level1.fields.items() if name != "owner_type"},
+            reasons=level1.reasons,
+        )
+
+        result = validate_level2(old_shape, extraction, "circulation_card", entity_type="car")
+
+        assert result.acceptable
+        assert "legal_owner_type" not in result.prefill
+
     def test_unknown_owner_type_fails_the_card(self):
         result = _validate({**CIRCULATION_CARD, "owner_type": "TRUST"}, "circulation_card", "car")
 
