@@ -748,6 +748,12 @@ class TestProofOfAddress:
     def test_untrusted_or_missing_date_has_no_age_warning(self, fields):
         assert _too_old({"field": "issue_date", "days": 90}, fields) == []
 
+    def test_bill_without_a_printed_title_does_not_fail_the_document_type(self):
+        result = _validate({**PROOF_OF_ADDRESS, "document_type": None}, "proof_of_address", "driver")
+
+        assert result.acceptable
+        assert result.fields["document_type"].check is FieldCheck.UNVERIFIED
+
     def test_without_address_is_rejected(self):
         result = _validate({**PROOF_OF_ADDRESS, "address": None}, "proof_of_address", "driver")
 

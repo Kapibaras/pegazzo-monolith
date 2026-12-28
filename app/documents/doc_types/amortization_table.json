@@ -21,12 +21,13 @@
     "number_of_payments": "total number of payments of the loan (plazo en meses / numero de pagos); if not printed, the number of the last payment row"
   },
   "expected_fields": [
-    "document_type",
     "financier",
     "payment_frequency",
     "number_of_payments"
   ],
-  "optional_fields": [],
+  "optional_fields": [
+    "document_type"
+  ],
   "validation": {
     "key_fields": [
       "number_of_payments"

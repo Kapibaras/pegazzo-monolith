@@ -29,7 +29,6 @@
     "total_amount": "total to pay (total a pagar)"
   },
   "expected_fields": [
-    "document_type",
     "issuer",
     "holder_name",
     "address",
@@ -37,6 +36,7 @@
     "issue_date"
   ],
   "optional_fields": [
+    "document_type",
     "service_type",
     "street",
     "colony",
