@@ -160,6 +160,17 @@ class SectionDocumentRequiredException(PegazzoException):
         )
 
 
+class AnalysisEntityMismatchException(PegazzoException):
+    """Raised when a section is saved with an analysis made for another entity, or without one."""
+
+    def __init__(self, analysis_id: object, entity_type: str, entity_id: str):
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Analysis '{analysis_id}' was not made for {entity_type} '{entity_id}'; analyze it with that entity",
+            code="analysis_entity_mismatch",
+        )
+
+
 class DeclaredTypeMismatchException(PegazzoException):
     """Raised when the analysis request declares another type than the upload."""
 

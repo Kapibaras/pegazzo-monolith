@@ -15,6 +15,7 @@ from app.enum.crm import (
     CarTransmission,
     DocumentExpiryStatus,
     LegalOwnerType,
+    TirePosition,
 )
 from app.schemas.car_insurance_policy import CarInsurancePolicySchema
 from app.schemas.types import RequestUTCDatetime
@@ -39,6 +40,9 @@ def _validate_agency_color(value: str) -> str:
 
 CarColor = Annotated[str, AfterValidator(_validate_car_color)]
 AgencyColor = Annotated[str, AfterValidator(_validate_agency_color)]
+
+_MAX_INTEGER = 2_147_483_647
+_MAX_AMOUNT = 10_000_000_000
 
 _COLOR_DESCRIPTION = f"One of: {', '.join(CAR_COLORS)} (accents and case are ignored; the canonical value is stored)"
 _AGENCY_COLOR_DESCRIPTION = "Color name used by the agency, stored with capitalized words (`gris plata` -> `Gris Plata`)"
@@ -109,11 +113,86 @@ class CarIdentitySchema(BaseModel):
     @model_validator(mode="after")
     def check_documents(self) -> "CarIdentitySchema":
         """Accept data only for the analyses of this section, once each."""
-        sent = {*self.analysis_ids, *self.manual_analysis_ids}
-        ids = [document.analysis_id for document in self.documents]
-        if len(ids) != len(set(ids)) or not set(ids) <= sent:
-            raise ValueError("documents must name each analysis of analysisIds or manualAnalysisIds at most once")
+        _check_section_documents(self.analysis_ids, self.manual_analysis_ids, self.documents)
         return self
+
+
+def _check_section_documents(
+    analysis_ids: list[UUID],
+    manual_analysis_ids: list[UUID],
+    documents: list[SectionDocumentSchema],
+) -> None:
+    sent = {*analysis_ids, *manual_analysis_ids}
+    ids = [document.analysis_id for document in documents]
+    if len(ids) != len(set(ids)) or not set(ids) <= sent:
+        raise ValueError("documents must name each analysis of analysisIds or manualAnalysisIds at most once")
+
+
+class CarInvoiceSectionSchema(BaseModel):
+    """Invoice and financing section of a car, with its documents. Saving it again replaces its documents."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    is_financed_liquidated: bool = Field(..., description="true when the car is paid off; false while it is financed")
+    financing_agency: str | None = Field(default=None, min_length=1, max_length=100)
+    financing_purchase_date: datetime.date | None = Field(default=None)
+    financing_term_months: int | None = Field(default=None, ge=1, le=_MAX_INTEGER)
+    financing_remaining_amount: Decimal | None = Field(default=None, ge=0, lt=_MAX_AMOUNT)
+    financing_contract_number: str | None = Field(default=None, min_length=1, max_length=50)
+    bill_number: str = Field(..., min_length=1, max_length=30)
+    unit_billing_value: float | None = Field(default=None, ge=0, lt=_MAX_AMOUNT, description="Optional at registration")
+    agency_color: AgencyColor | None = Field(default=None, min_length=1, max_length=30, description=_AGENCY_COLOR_DESCRIPTION)
+    analysis_ids: list[UUID] = Field(
+        default_factory=list,
+        description="Analyzed invoice, invoice letter, credit contract or amortization table; plates as evidence",
+    )
+    manual_analysis_ids: list[UUID] = Field(
+        default_factory=list,
+        description="OWNER only: documents whose analysis failed or was rejected, saved with the typed data",
+    )
+    documents: list[SectionDocumentSchema] = Field(default_factory=list, description="Expiry date per document")
+
+    @model_validator(mode="after")
+    def check_documents(self) -> "CarInvoiceSectionSchema":
+        """Accept data only for the analyses of this section, once each."""
+        _check_section_documents(self.analysis_ids, self.manual_analysis_ids, self.documents)
+        return self
+
+
+class CarTireInputSchema(BaseModel):
+    """One tire of the technical section."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    position: TirePosition = Field(..., description="FL, FR, RL or RR")
+    brand: str | None = Field(default=None, min_length=1, max_length=50)
+    mileage_km: int | None = Field(default=None, ge=0, le=_MAX_INTEGER)
+    specification: str | None = Field(default=None, min_length=1, max_length=20, description="For example 185/65 R15")
+
+
+class CarTechnicalSectionSchema(BaseModel):
+    """Technical section of a car: its four tires and its battery."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    tires: list[CarTireInputSchema] = Field(..., min_length=4, max_length=4, description="One tire per position")
+    battery_model: str = Field(..., min_length=1, max_length=20)
+    battery_serial_number: str = Field(..., min_length=1, max_length=30)
+    battery_date: RequestUTCDatetime = Field(...)
+
+    @model_validator(mode="after")
+    def check_tire_positions(self) -> "CarTechnicalSectionSchema":
+        """Require each tire position exactly once."""
+        if {tire.position for tire in self.tires} != set(TirePosition):
+            raise ValueError("tires must have each position FL, FR, RL and RR exactly once")
+        return self
+
+
+class CarRegistrationRequirementsSchema(BaseModel):
+    """Documents of the invoice section by financing status."""
+
+    required: dict[str, list[str]] = Field(..., description="Required document types for `liquidated` and `financed`")
+    optional: dict[str, list[str]] = Field(..., description="Optional document types for `liquidated` and `financed`")
 
 
 # Nullable car columns: sending an explicit null in a PATCH clears them. Any other field cannot be null.
@@ -184,7 +263,7 @@ class CarUpdateSchema(BaseModel):
         default=None,
         min_length=1,
         max_length=50,
-        description="Optional; cleared when the resulting isFinancedLiquidated is true",
+        description="Optional; kept as history when the car is liquidated",
     )
 
     # Optional
