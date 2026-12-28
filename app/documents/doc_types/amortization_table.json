@@ -8,21 +8,54 @@
   "ai_analyzable": true,
   "max_pages": 60,
   "default_pages": {
-    "first": 1
+    "first": 1,
+    "last": 1
   },
-  "fields": {},
-  "expected_fields": [],
-  "optional_fields": [],
+  "document_label": "amortization table (tabla de amortizacion) of a car loan",
+  "expected_doc_type": "tabla de amortizacion",
+  "expiry_field": null,
+  "fields": {
+    "document_type": "type of document",
+    "financier": "bank or financing company that issued the table (from the logo or header)",
+    "payment_frequency": "how often the payments are made: MONTHLY, BIWEEKLY, WEEKLY or OTHER (from the term label or the payment dates)",
+    "number_of_payments": "total number of payments of the loan (plazo en meses / numero de pagos); if not printed, the number of the last payment row"
+  },
+  "expected_fields": [
+    "financier",
+    "payment_frequency",
+    "number_of_payments"
+  ],
+  "optional_fields": [
+    "document_type"
+  ],
   "validation": {
-    "key_fields": [],
-    "rules": {},
+    "key_fields": [
+      "number_of_payments"
+    ],
+    "rules": {
+      "number_of_payments": [
+        "regex:\\d{1,3}"
+      ],
+      "payment_frequency": [
+        "regex:MONTHLY|BIWEEKLY|WEEKLY|OTHER"
+      ]
+    },
     "consistency": [],
     "cross_checks": []
   },
-  "form_mapping": {},
+  "form_mapping": {
+    "car": {
+      "financing_agency": "financier",
+      "financing_term_months": {
+        "by": "payment_frequency",
+        "MONTHLY": "number_of_payments"
+      }
+    }
+  },
   "acceptance": {
     "min_expected_filled": 1.0,
     "min_accuracy": 0.9,
     "max_validation_failures": 0
-  }
+  },
+  "extra_instructions": "Only the first and the last page are sent. Read the financier and the total number of payments; ignore the amounts of each row. Leave number_of_payments empty when the payment rows have no amounts (a blank template)."
 }

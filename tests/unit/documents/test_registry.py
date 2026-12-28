@@ -103,10 +103,11 @@ class TestRegistrationHelpers:
 
         assert REGISTRATION_DOCUMENT_TYPES.issubset(get_all_specs())
 
-    def test_max_files_ine_is_two(self):
+    @pytest.mark.parametrize("doc_type", ["ine", "driver_license"])
+    def test_max_files_of_two_sided_cards_is_two(self, doc_type):
         from app.documents.registry import get_max_files
 
-        assert get_max_files("ine") == 2
+        assert get_max_files(doc_type) == 2
 
     @pytest.mark.parametrize(
         ("doc_type", "expected"),

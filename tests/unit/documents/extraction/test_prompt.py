@@ -59,7 +59,7 @@ class TestBuildPrompt:
 class TestExtractionSpec:
     """Only analyzable types with fields can be extracted."""
 
-    @pytest.mark.parametrize("doc_type", ["plates", "amortization_table", "driver_license", "unknown", "nope"])
+    @pytest.mark.parametrize("doc_type", ["plates", "contract", "unknown", "nope"])
     def test_rejects_types_without_definition(self, doc_type):
         with pytest.raises(ExtractionError, match="no extraction definition"):
             extraction_spec(doc_type)

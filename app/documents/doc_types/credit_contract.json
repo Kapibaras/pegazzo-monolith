@@ -4,7 +4,7 @@
   "allowed_entity_types": [
     "car"
   ],
-  "has_expiry": true,
+  "has_expiry": false,
   "ai_analyzable": true,
   "max_pages": 60,
   "default_pages": {

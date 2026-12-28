@@ -416,7 +416,7 @@ Before splitting, a PDF with more pages than `max_pages` of its type (default `1
 
 | Type | Pages sent | Max pages |
 |---|---|---|
-| `amortization_table` | first page | 60 |
+| `amortization_table` | first + last | 60 |
 | `credit_contract` | first 2 + last | 60 |
 | `insurance_policy` | first 2 | 30 |
 | `invoice` | first 3 | 10 |
@@ -440,6 +440,22 @@ Opt-in integration test against the real API (skipped by default):
 
 ```bash
 RUN_GEMINI_INTEGRATION=1 GEMINI_SAMPLE_TYPE=ine GEMINI_SAMPLE_FILES="front.jpg;back.jpg" pipenv run pytest tests/integration -q --no-cov
+```
+
+### Regression sample set (PGZ-166)
+
+`scripts/doc_regression.py` runs a local sample set through the same pipeline as the analysis endpoint (quality gate, extraction with retries, level 1 and level 2) and prints, per type, the field accuracy against the ground truth, the rule pass rate, the acceptance, the cost and the median duration. It never prints extracted values. The exit code is `1` when a case is accepted or rejected differently from its ground truth.
+
+```bash
+pipenv run python -m scripts.doc_regression <samples_dir> [--type driver_license] [--case name]
+```
+
+`<samples_dir>` holds the files and `ground_truth.json` (format in the script docstring). Samples are real documents of consenting people or public blank specimens: keep them and their ground truth outside the repository, and never copy their values into tests, tickets or PRs. Each run calls the paid Gemini API (about USD 0.002 per document).
+
+`scripts/export_saved_values.py` turns the corrections people make into new cases: it reads the analyzed documents (`extracted_fields` holds the value read by the AI and the value saved) in a read-only transaction (PostgreSQL) and writes the fields where both differ to a JSON file, printing only the counts per type and field. The output holds personal data: keep it outside the repository.
+
+```bash
+pipenv run python -m scripts.export_saved_values <output.json> [--type driver_license]
 ```
 
 ---
@@ -547,8 +563,11 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 | `insurance_policy` | `insurer`, `policy_number`, `coverage_start`, `coverage_end`, `vin` | `insured_name`: `person_name`<br>`policy_number`: `non_empty`<br>`coverage_start`: `date`<br>`coverage_end`: `date`<br>`issue_date`: `date`<br>`rfc`: `rfc`<br>`postal_code`: `postal_code`<br>`model_year`: `year`<br>`vin`: `vin`<br>`net_premium`: `amount`<br>`policy_fee`: `amount`<br>`iva`: `amount`<br>`total_premium`: `amount` | `dates_in_order` (coverage_start, coverage_end) |
 | `tax_status_certificate` | `rfc`, `full_name` | `full_name`: `person_name`<br>`rfc`: `rfc`<br>`curp`: `curp`<br>`postal_code`: `postal_code`<br>`issue_date`: `date` | `rfc_curp` (rfc, curp) |
 | `credit_contract` | none yet | `quote_date`: `date`<br>`vehicle_year`: `year`<br>`vehicle_price`: `amount`<br>`down_payment`: `amount`<br>`amount_financed`: `amount`<br>`loan_term_months`: `regex:\d{1,3}`<br>`monthly_payment`: `amount` | - |
+| `driver_license` | `license_number`, `full_name` | `license_number`: `regex:[A-Z0-9]{5,20}`<br>`full_name`: `person_name`<br>`curp`: `curp`<br>`birth_date`: `date`<br>`issue_date`: `date`<br>`expiry_date`: `date` | `curp_birth_date` (curp, birth_date)<br>`dates_in_order` (issue_date, expiry_date) |
+| `proof_of_address` | `address`, `issue_date` | `postal_code`: `postal_code`<br>`issue_date`: `date`<br>`due_date`: `date`<br>`total_amount`: `amount` | - |
+| `amortization_table` | `number_of_payments` | `payment_frequency`: `regex:MONTHLY\|BIWEEKLY\|WEEKLY\|OTHER`<br>`number_of_payments`: `regex:\d{1,3}` | - |
 
-`driver_license`, `proof_of_address` and `amortization_table` have no fields yet (PGZ-166); evidence-only types are not analyzed.
+Evidence-only types are not analyzed. `validation.max_age` (`{"field": "issue_date", "days": 90}`, `proof_of_address` only) warns `document_too_old` when that trusted date is older than the given days; it never rejects the document. A license that says `PERMANENTE` passes with no expiry date.
 
 ### Validators
 
@@ -612,7 +631,7 @@ Declared per type in the `validation` block of `app/documents/doc_types/<type>.j
 
 `check` adds `conflict` to the level-1 values. `ai_sourced_form_fields(entity_type)` returns the mapped form fields (the fields filled from documents, PGZ-184).
 
-Every form field has one owner document: only its mapping fills the field, and other documents with the same value only cross-check it (the INE fills the name and CURP of an associate; the tax status certificate fills the RFC and checks the CURP). `financing_agency` is filled by `credit_contract` or `invoice_letter`, whichever can read it; it is not a key field. The credit contract `start_date` of PGZ-171 is not mapped to `financing_purchase_date`: the contract only has `quote_date`, which is not necessarily the purchase date, so that field stays manual.
+Every form field has one owner document: only its mapping fills the field, and other documents with the same value only cross-check it (the INE fills the name and CURP of an associate; the tax status certificate fills the RFC and checks the CURP). `financing_agency` is filled by `credit_contract`, `invoice_letter` or `amortization_table`, and `financing_term_months` by `credit_contract` or `amortization_table`, whichever can read it; neither is a key field. The credit contract `start_date` of PGZ-171 is not mapped to `financing_purchase_date`: the contract only has `quote_date`, which is not necessarily the purchase date, so that field stays manual.
 
 ### Form mapping
 
@@ -625,11 +644,12 @@ Declared per type and entity in the `form_mapping` block of the doc type JSON (f
 | `invoice_letter` | `car` | `financing_agency` ← `financier`<br>`financing_contract_number` ← `contract_number` |
 | `insurance_policy` | `car` | `insurance_provider_id` ← `insurer` (insurer_catalog)<br>`policy_number` ← `policy_number`<br>`start_date` ← `coverage_start`<br>`expiration_date` ← `coverage_end` |
 | `credit_contract` | `car` | `financing_agency` ← `financier`<br>`financing_term_months` ← `loan_term_months` |
+| `amortization_table` | `car` | `financing_agency` ← `financier`<br>`financing_term_months` ← `number_of_payments` (`MONTHLY` `payment_frequency` only) |
 | `ine` | `driver` | `name` ← `given_name`<br>`surnames` ← `first_surname` + `second_surname`<br>`identification_number` ← `curp` |
 | `ine` | `associate` | `name` ← `given_name`<br>`surnames` ← `first_surname` + `second_surname`<br>`curp` ← `curp`<br>`birth_date` ← `date_of_birth` |
 | `tax_status_certificate` | `associate` | `rfc` ← `rfc` |
 
-`driver_license`, `proof_of_address` and `amortization_table` have no mapping until their fields are defined (PGZ-166). The address is never prefilled for associates.
+`driver_license` and `proof_of_address` have no mapping yet: the license validity of drivers and associates is mapped with their sections (PGZ-190, PGZ-193). The address is never prefilled for associates.
 
 ### Prefill rule
 
@@ -672,6 +692,7 @@ Declared in `validation.cross_checks`. A clear difference turns the field into `
 | `insurance_policy` | `vin` | `code` | `circulation_card.vin`, entity `vin` |
 | `insurance_policy` | `plates` | `code` | `circulation_card.plate`, entity `plate` |
 | `ine` | `full_name` | `name` | `driver_license.full_name`, entity `name` + `surnames` |
+| `driver_license` | `full_name` | `name` | `ine.full_name`, entity `name` + `surnames` |
 | `tax_status_certificate` | `curp` | `code` | `ine.curp`, entity `curp` |
 | `tax_status_certificate` | `curp` | `curp_birth_date` | `ine.date_of_birth`, entity `birth_date` |
 | `tax_status_certificate` | `rfc` | `rfc_birth_date` | `ine.date_of_birth`, entity `birth_date` |
@@ -687,7 +708,7 @@ For `has_expiry` types, the normalized value of `expiry_field` (`YYYY-MM-DD`; an
 
 ### Warning codes
 
-Warnings are returned only for acceptable documents, and only when there is something to do in the form. Each warning has `code`, the extracted `field` and `form_fields`, the form fields it fills, so the frontend shows it on the right input. `ValidationWarningCode` (`app/enum/document.py`): `field_failed` (with the `reason`, only for fields that fill the form), `field_unverified` (a prefilled value no rule can verify, editable for `ADMIN`), `insurer_not_in_catalog`, `insurer_ambiguous`, `name_initials_mismatch` (see below). The user-facing text is built by the frontend.
+Warnings are returned only for acceptable documents, and only when there is something to do in the form. Each warning has `code`, the extracted `field` and `form_fields`, the form fields it fills, so the frontend shows it on the right input. `ValidationWarningCode` (`app/enum/document.py`): `field_failed` (with the `reason`, only for fields that fill the form), `field_unverified` (a prefilled value no rule can verify, editable for `ADMIN`), `insurer_not_in_catalog`, `insurer_ambiguous`, `name_initials_mismatch` (see below), `document_too_old` (a date older than the `max_age` of the type, with empty `form_fields`). The user-facing text is built by the frontend.
 
 **Name initials** (`validation.name_initials`, INE only; `initials.py`): CURP positions 1, 3 and 4 against the initials of `first_surname`, `second_surname` and `given_name`. Particles (`DE`, `LA`, `DEL`, `MC`...) are skipped, `MARÍA` / `JOSÉ` give way to the next given name and `Ñ` counts as `X`. Position 2 (inner vowel, changed by the inconvenient-words rule) is not compared, nor position 3 without a second surname. The RENAPO rules have many exceptions, so a mismatch is only the `name_initials_mismatch` warning on `curp`: it never changes a field check nor the acceptance. It runs only when the CURP, first surname and given name have usable values.
 

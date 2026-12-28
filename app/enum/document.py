@@ -153,3 +153,4 @@ class ValidationWarningCode(StrEnum):
     INSURER_NOT_IN_CATALOG = "insurer_not_in_catalog"
     INSURER_AMBIGUOUS = "insurer_ambiguous"
     NAME_INITIALS_MISMATCH = "name_initials_mismatch"
+    DOCUMENT_TOO_OLD = "document_too_old"

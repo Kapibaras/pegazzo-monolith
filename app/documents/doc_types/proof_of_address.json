@@ -9,19 +9,74 @@
   "has_expiry": false,
   "ai_analyzable": true,
   "max_pages": 5,
-  "fields": {},
-  "expected_fields": [],
-  "optional_fields": [],
+  "document_label": "Mexican proof of address: a utility bill (electricity CFE, water, gas, phone or internet)",
+  "expected_doc_type": "comprobante de domicilio",
+  "expiry_field": null,
+  "fields": {
+    "document_type": "type of document",
+    "issuer": "company or agency that issued the bill (e.g. CFE, Agua y Drenaje de Monterrey)",
+    "service_type": "service billed: electricity, water, gas, phone or internet",
+    "holder_name": "name of the account holder (nombre / titular) as printed",
+    "address": "service address (domicilio / direccion de servicio) as printed, in one line",
+    "street": "street and number of the service address",
+    "colony": "colony (colonia) of the service address",
+    "municipality": "municipality or city of the service address",
+    "state": "state of the service address",
+    "postal_code": "5-digit postal code of the service address",
+    "service_number": "service or account number (numero de servicio, contrato, cuenta)",
+    "issue_date": "issue date of the bill; if there is none, the last day of the billed period. Date only",
+    "due_date": "payment due date (fecha limite de pago / vencimiento)",
+    "total_amount": "total to pay (total a pagar)"
+  },
+  "expected_fields": [
+    "issuer",
+    "holder_name",
+    "address",
+    "postal_code",
+    "issue_date"
+  ],
+  "optional_fields": [
+    "document_type",
+    "service_type",
+    "street",
+    "colony",
+    "municipality",
+    "state",
+    "service_number",
+    "due_date",
+    "total_amount"
+  ],
   "validation": {
-    "key_fields": [],
-    "rules": {},
+    "key_fields": [
+      "address",
+      "issue_date"
+    ],
+    "rules": {
+      "postal_code": [
+        "postal_code"
+      ],
+      "issue_date": [
+        "date"
+      ],
+      "due_date": [
+        "date"
+      ],
+      "total_amount": [
+        "amount"
+      ]
+    },
     "consistency": [],
-    "cross_checks": []
+    "cross_checks": [],
+    "max_age": {
+      "field": "issue_date",
+      "days": 90
+    }
   },
   "form_mapping": {},
   "acceptance": {
     "min_expected_filled": 1.0,
     "min_accuracy": 0.9,
     "max_validation_failures": 0
-  }
+  },
+  "extra_instructions": "The address is the service address of the bill, not the address of the issuing company (printed in small letters near its logo). Ignore fiscal data of the CFDI, bank references and barcodes. If the bill shows a billed period (periodo facturado / periodo de consumo) and no issue date, use the end of that period as issue_date."
 }

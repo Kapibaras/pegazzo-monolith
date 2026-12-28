@@ -260,7 +260,7 @@ class TestPersonMappings:
 
     @pytest.mark.parametrize(
         ("declared_type", "entity_type"),
-        [("driver_license", "driver"), ("proof_of_address", "driver"), ("amortization_table", "car"), ("ine", "car")],
+        [("driver_license", "driver"), ("proof_of_address", "driver"), ("ine", "car")],
     )
     def test_types_without_mapping(self, declared_type, entity_type):
         assert form_mapping(declared_type, entity_type, {}) == {}

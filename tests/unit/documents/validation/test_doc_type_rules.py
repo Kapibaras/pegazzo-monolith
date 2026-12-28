@@ -19,7 +19,7 @@ class TestValidationBlock:
         spec = SPECS[name]
 
         assert "validators" not in spec
-        assert set(spec["validation"]) - {"name_initials", "key_fields_when"} == {
+        assert set(spec["validation"]) - {"name_initials", "key_fields_when", "max_age"} == {
             "key_fields",
             "rules",
             "consistency",
@@ -61,6 +61,14 @@ class TestValidationBlock:
             for doc_type in entry.get("siblings", {}):
                 assert doc_type in SPECS
 
+    def test_max_age_reads_a_date_field_of_the_type(self, name):
+        validation = SPECS[name]["validation"]
+        max_age = validation.get("max_age")
+        if max_age:
+            assert set(max_age) == {"field", "days"}
+            assert validation["rules"][max_age["field"]] == ["date"]
+            assert max_age["days"] > 0
+
     def test_name_initials_read_fields_of_the_type(self, name):
         fields = set(SPECS[name].get("fields", {}))
         for entry in SPECS[name]["validation"].get("name_initials", []):
@@ -98,7 +106,10 @@ def test_every_form_field_has_one_owner_document():
 
     shared = {field: names for field, names in owners.items() if len(names) > 1}
 
-    assert shared == {("car", "financing_agency"): ["credit_contract", "invoice_letter"]}
+    assert shared == {
+        ("car", "financing_agency"): ["amortization_table", "credit_contract", "invoice_letter"],
+        ("car", "financing_term_months"): ["amortization_table", "credit_contract"],
+    }
 
 
 @pytest.mark.parametrize(
@@ -114,9 +125,9 @@ def test_every_form_field_has_one_owner_document():
         ("insurance_policy", ["insurer", "policy_number", "coverage_start", "coverage_end", "vin"]),
         ("tax_status_certificate", ["rfc", "full_name"]),
         ("credit_contract", []),
-        ("driver_license", []),
-        ("proof_of_address", []),
-        ("amortization_table", []),
+        ("driver_license", ["license_number", "full_name"]),
+        ("proof_of_address", ["address", "issue_date"]),
+        ("amortization_table", ["number_of_payments"]),
     ],
 )
 def test_key_fields(name, key_fields):
