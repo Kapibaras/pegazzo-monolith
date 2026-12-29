@@ -184,6 +184,22 @@ class TestDeleteCar:
         assert response.status_code == 200
         assert [c.args[0] for c in soft_image.call_args_list] == ["https://img.example/car_photo/CAR-001/mine.png"]
 
+    def test_hard_delete_keeps_an_image_referenced_by_another_record(self, authorized_client, created_car):
+        repo = authorized_client.car_repo
+        car = repo.get_by_id(created_car)
+        car.photos = ["https://img.example/car_photo/CAR-001/shared.png", "https://img.example/car_photo/CAR-001/mine.png"]
+        repo.referenced_urls.add("https://img.example/car_photo/CAR-001/shared.png")
+        authorized_client.patch(f"{ENDPOINT}/{created_car}/archive")
+
+        with (
+            patch("app.services.car.r2.soft_delete_image") as soft_image,
+            patch("app.services.car.r2.get_image_public_url", side_effect=_public_url),
+        ):
+            response = authorized_client.delete(f"{ENDPOINT}/{created_car}")
+
+        assert response.status_code == 200
+        assert [c.args[0] for c in soft_image.call_args_list] == ["https://img.example/car_photo/CAR-001/mine.png"]
+
     def test_hard_delete_succeeds_even_if_storage_fails(self, authorized_client, created_car):
         repo = authorized_client.car_repo
         repo.car_documents[created_car] = [Document(id=1, type="invoice", url="car/CAR-001/doc.pdf", category="legal")]

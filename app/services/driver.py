@@ -40,11 +40,10 @@ from app.schemas.driver import (
     GuarantorDetailSchema,
 )
 from app.schemas.user import ActionSuccess
-from app.services.uploads import verify_new_images
+from app.services.uploads import DRIVER_IMAGES, verify_new_images
 from app.storage import r2
 from app.utils.dates import compute_expiry_status
 from app.utils.driver_folio import build_driver_folio
-from app.utils.logging_config import logger
 
 _FOLIO_ATTEMPTS = 5
 
@@ -222,7 +221,8 @@ class DriverService:
     def update_driver(self, driver_id: str, data: DriverPatchSchema, user_role: str) -> Driver:
         """Update a driver's fields partially (excludes status).
 
-        Only an owner can change a document-sourced field (`field_requires_owner`).
+        Only an owner can change a document-sourced field (`field_requires_owner`). A replaced or cleared
+        photo is moved to `deleted/` after the commit.
         """
         driver = self.repository.get_by_id(driver_id)
         if not driver:
@@ -279,6 +279,7 @@ class DriverService:
             address_changed = new_address != driver.address
             driver.address = new_address
             driver.address_fields = data.address_fields.model_dump()
+        before = DRIVER_IMAGES.urls(driver)
         for field, value in changes.items():
             setattr(driver, field, value)
 
@@ -293,6 +294,7 @@ class DriverService:
                 raise IdentificationNumberAlreadyExistsException(data.identification_number) from ex
             raise DBOperationError("Error updating driver in the database") from ex
 
+        DRIVER_IMAGES.release(driver_id, before, DRIVER_IMAGES.urls(updated), self.repository.image_in_use)
         if address_changed:
             # The proof of the old address is no longer valid: a new one has to be uploaded.
             r2.soft_delete_documents_best_effort(self.repository.delete_address_proof(driver_id))
@@ -373,22 +375,8 @@ class DriverService:
             self.repository.soft_delete_driver(driver)
             return ActionSuccess(message=f"Driver '{driver_id}' was deleted (history preserved)")
 
-        photo = driver.photo
+        image_urls = DRIVER_IMAGES.urls(driver)
         document_keys = self.repository.cascade_delete_driver(driver)
         r2.soft_delete_documents_best_effort(document_keys)
-        self._cleanup_photo(driver_id, photo)
+        DRIVER_IMAGES.release(driver_id, image_urls, [], self.repository.image_in_use)
         return ActionSuccess(message=f"Driver '{driver_id}' was deleted")
-
-    @staticmethod
-    def _cleanup_photo(driver_id: str, photo: str | None) -> None:
-        """Move the driver's photo to `deleted/` (best effort). Only files under the driver's own folder are touched."""
-        if not photo:
-            return
-        own_prefix = r2.get_image_public_url(f"{ImageEntityType.DRIVER_PHOTO}/{driver_id}/")
-        if not photo.startswith(own_prefix):
-            logger.warning("Skipping the photo of driver '%s': it is not stored under the driver's own folder", driver_id)
-            return
-        try:
-            r2.soft_delete_image(photo)
-        except Exception as ex:  # noqa: BLE001, RUF100 - best-effort cleanup must never fail the request
-            logger.error("Storage cleanup failed for the photo of driver '%s': %s", driver_id, ex, exc_info=True)

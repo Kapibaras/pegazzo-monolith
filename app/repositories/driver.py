@@ -26,6 +26,7 @@ from app.models.incidence import Incidence
 from app.utils.logging_config import logger
 
 from .abstract import DBRepository
+from .image_references import image_in_use
 from .owned_documents import delete_address_proofs
 from .search import ranked_search, set_word_similarity_threshold, word_match
 
@@ -169,6 +170,10 @@ class DriverRepository(DBRepository):
             self.db.query(model.driver_id).filter(model.driver_id == driver_id).first() is not None
             for model in (Contract, Event, Incidence)
         )
+
+    def image_in_use(self, url: str) -> bool:
+        """Return True if any car or driver, soft-deleted ones included, still references the image URL."""
+        return image_in_use(self.db, url)
 
     def soft_delete_driver(self, driver: Driver) -> Driver:
         """Mark the driver as deleted while keeping its data (used when the driver has history)."""

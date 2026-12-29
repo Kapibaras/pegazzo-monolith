@@ -1,9 +1,11 @@
 """Tests for PGZ-129: partial update of a car and the dedicated status endpoint."""
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import MagicMock
 
 import pytest
 
+from app.errors.database import DBOperationError
 from app.models.car import Associate
 from tests.unit.conftest import IMAGES_PUBLIC_URL
 from tests.unit.routers.test_car_router import BASE_PAYLOAD
@@ -17,6 +19,14 @@ def created_car(authorized_client):
     response = authorized_client.post(ENDPOINT, json=BASE_PAYLOAD)
     assert response.status_code == 201
     return response.json()["id"]
+
+
+OLD_UUID = "5d2e8f1a-3b4c-4d6e-8f9a-0b1c2d3e4f5a"
+KEPT_UUID = "0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b"
+
+
+def _image(car_id: str, folder: str, file_uuid: str) -> str:
+    return f"{IMAGES_PUBLIC_URL}/{folder}/{car_id}/{file_uuid}.jpg"
 
 
 def _future(days: int = 365) -> str:
@@ -209,6 +219,58 @@ class TestUpdateCar:
         response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={})
 
         assert response.status_code == 422
+
+    @pytest.mark.usefixtures("stored_uploads")
+    def test_update_moves_the_images_the_car_no_longer_has(self, authorized_client, created_car, stored_uploads):
+        car = authorized_client.car_repo.get_by_id(created_car)
+        car.agency_image = _image(created_car, "car_agency_image", OLD_UUID)
+        car.photos = [_image(created_car, "car_photo", OLD_UUID), _image(created_car, "car_photo", KEPT_UUID)]
+
+        response = authorized_client.patch(
+            f"{ENDPOINT}/{created_car}",
+            json={"agencyImage": None, "photos": [_image(created_car, "car_photo", KEPT_UUID)]},
+        )
+
+        assert response.status_code == 200
+        assert [c.args[0] for c in stored_uploads.soft_delete_image.call_args_list] == [
+            _image(created_car, "car_agency_image", OLD_UUID),
+            _image(created_car, "car_photo", OLD_UUID),
+        ]
+
+    @pytest.mark.usefixtures("stored_uploads")
+    def test_update_reordering_the_photos_moves_nothing(self, authorized_client, created_car, stored_uploads):
+        photos = [_image(created_car, "car_photo", OLD_UUID), _image(created_car, "car_photo", KEPT_UUID)]
+        authorized_client.car_repo.get_by_id(created_car).photos = photos
+
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"photos": photos[::-1]})
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_not_called()
+
+    @pytest.mark.usefixtures("stored_uploads")
+    def test_update_keeps_an_image_referenced_by_another_record(self, authorized_client, created_car, stored_uploads):
+        photo = _image(created_car, "car_photo", OLD_UUID)
+        authorized_client.car_repo.get_by_id(created_car).photos = [photo]
+        authorized_client.car_repo.referenced_urls.add(photo)
+
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"photos": None})
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_not_called()
+
+    @pytest.mark.usefixtures("stored_uploads")
+    def test_update_moves_nothing_when_the_save_fails(self, authorized_client, created_car, stored_uploads, monkeypatch):
+        authorized_client.car_repo.get_by_id(created_car).photos = [_image(created_car, "car_photo", OLD_UUID)]
+        monkeypatch.setattr(
+            authorized_client.car_repo,
+            "update_car",
+            MagicMock(side_effect=DBOperationError("Error updating car in the database")),
+        )
+
+        response = authorized_client.patch(f"{ENDPOINT}/{created_car}", json={"photos": None})
+
+        assert response.status_code == 500
+        stored_uploads.soft_delete_image.assert_not_called()
 
     def test_update_null_clears_agency_image_and_photos(self, authorized_client, created_car):
         authorized_client.patch(

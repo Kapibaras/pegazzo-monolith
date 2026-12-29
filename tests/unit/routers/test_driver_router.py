@@ -1,10 +1,11 @@
 import logging
 import re
 from datetime import UTC, date, datetime
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from app.errors.database import DBOperationError
 from app.models.contract import Contract
 from app.models.document import Document
 from tests.unit.conftest import IMAGES_PUBLIC_URL
@@ -663,8 +664,21 @@ class TestDeleteDriver:
         ):
             response = authorized_client.delete(url)
         assert response.status_code == 200
-        assert "Storage cleanup failed for the photo of driver 'DRV-003'" in caplog.text
+        assert "Storage cleanup failed for an image of driver 'DRV-003'" in caplog.text
         assert photo not in caplog.text
+
+    def test_delete_driver_keeps_a_photo_referenced_by_another_record(self, authorized_client):
+        from app.storage import r2
+
+        photo = r2.get_image_public_url("driver_photo/DRV-003/a.jpg")
+        authorized_client.driver_repo.get_by_id("DRV-003").photo = photo
+        authorized_client.driver_repo.referenced_urls.add(photo)
+
+        url = self.ENDPOINT.format(driver_id="DRV-003")
+        with patch("app.storage.r2.soft_delete_image") as mock_image:
+            response = authorized_client.delete(url)
+        assert response.status_code == 200
+        mock_image.assert_not_called()
 
     def test_delete_driver_guarantor_orphan(self, authorized_client):
         from app.models.document import Document
@@ -892,6 +906,60 @@ class TestUpdateDriver:
         response = authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json={"photo": None})
         assert response.status_code == 200
         assert response.json()["photo"] is None
+
+    @pytest.mark.usefixtures("stored_uploads")
+    def test_update_driver_replaced_photo_is_moved(self, authorized_client, stored_uploads):
+        old = f"{IMAGES_PUBLIC_URL}/driver_photo/DRV-001/5d2e8f1a-3b4c-4d6e-8f9a-0b1c2d3e4f5a.jpg"
+        new = f"{IMAGES_PUBLIC_URL}/driver_photo/DRV-001/0b6f3c9e-8d3a-4f6e-9b1a-2c4d5e6f7a8b.jpg"
+        authorized_client.driver_repo.get_by_id("DRV-001").photo = old
+
+        response = authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json={"photo": new})
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_called_once_with(old)
+
+    @pytest.mark.usefixtures("stored_uploads")
+    def test_update_driver_cleared_photo_is_moved(self, authorized_client, stored_uploads):
+        old = f"{IMAGES_PUBLIC_URL}/driver_photo/DRV-001/5d2e8f1a-3b4c-4d6e-8f9a-0b1c2d3e4f5a.jpg"
+        authorized_client.driver_repo.get_by_id("DRV-001").photo = old
+
+        response = authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json={"photo": None})
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_called_once_with(old)
+
+    @pytest.mark.usefixtures("stored_uploads")
+    def test_update_driver_photo_referenced_by_another_record_is_kept(self, authorized_client, stored_uploads):
+        old = f"{IMAGES_PUBLIC_URL}/driver_photo/DRV-001/5d2e8f1a-3b4c-4d6e-8f9a-0b1c2d3e4f5a.jpg"
+        authorized_client.driver_repo.get_by_id("DRV-001").photo = old
+        authorized_client.driver_repo.referenced_urls.add(old)
+
+        response = authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json={"photo": None})
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_not_called()
+
+    @pytest.mark.usefixtures("stored_uploads")
+    def test_update_driver_moves_nothing_when_the_save_fails(self, authorized_client, stored_uploads, monkeypatch):
+        old = f"{IMAGES_PUBLIC_URL}/driver_photo/DRV-001/5d2e8f1a-3b4c-4d6e-8f9a-0b1c2d3e4f5a.jpg"
+        authorized_client.driver_repo.get_by_id("DRV-001").photo = old
+        monkeypatch.setattr(
+            authorized_client.driver_repo,
+            "update",
+            MagicMock(side_effect=DBOperationError("Error updating driver in the database")),
+        )
+
+        response = authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json={"photo": None})
+
+        assert response.status_code == 500
+        stored_uploads.soft_delete_image.assert_not_called()
+
+    @pytest.mark.usefixtures("stored_uploads")
+    def test_update_driver_without_photo_change_moves_nothing(self, authorized_client, stored_uploads):
+        response = authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json={"name": "Pedro"})
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_not_called()
 
     def test_update_driver_omitted_photo_is_kept(self, authorized_client):
         response = authorized_client.patch(f"{self.ENDPOINT}/DRV-001", json={"name": "Pedro"})

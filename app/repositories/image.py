@@ -4,6 +4,7 @@ from app.models.driver import Driver
 from app.utils.logging_config import logger
 
 from .abstract import DBRepository
+from .image_references import image_in_use
 
 
 class ImageRepository(DBRepository):
@@ -66,3 +67,7 @@ class ImageRepository(DBRepository):
             logger.error("Error setting photo for driver %s: %s", driver.id, ex)
             raise DBOperationError("Error updating driver photo") from ex
         return driver
+
+    def image_in_use(self, url: str) -> bool:
+        """Return True if any car or driver, soft-deleted ones included, still references the image URL."""
+        return image_in_use(self.db, url)

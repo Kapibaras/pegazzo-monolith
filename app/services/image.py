@@ -19,7 +19,7 @@ from app.schemas.image import (
     ImageUploadUrlRequestSchema,
     ImageUploadUrlResponseSchema,
 )
-from app.services.uploads import check_declared_size, verify_new_images
+from app.services.uploads import CAR_IMAGES, DRIVER_IMAGES, check_declared_size, verify_new_images
 from app.storage import r2
 
 
@@ -56,12 +56,15 @@ class ImageService:
         return ImageUploadUrlResponseSchema(upload_url=upload_url, key=key, public_url=public_url, expires_in=3600)
 
     def set_car_agency_image(self, car_id: str, data: CarAgencyImageSchema):
-        """Set or replace the agency image for a car."""
+        """Set or replace the agency image for a car; the replaced image is moved to `deleted/`."""
         car = self.repository.get_car_by_id(car_id)
         if not car:
             raise ImageEntityNotFoundException("car", car_id)
         verify_new_images([data.url], [car.agency_image], ImageEntityType.CAR_AGENCY_IMAGE, car.id)
-        return self.repository.set_car_agency_image(car, data.url)
+        before = CAR_IMAGES.urls(car)
+        updated = self.repository.set_car_agency_image(car, data.url)
+        CAR_IMAGES.release(car_id, before, CAR_IMAGES.urls(updated), self.repository.image_in_use)
+        return updated
 
     def add_car_photo(self, car_id: str, data: CarAddPhotoSchema):
         """Add a photo to the car's photos array, enforcing the max 4 limit."""
@@ -74,21 +77,27 @@ class ImageService:
         return self.repository.add_car_photo(car, data.url)
 
     def remove_car_photo(self, car_id: str, data: CarRemovePhotoSchema):
-        """Remove a photo URL from the car's photos array."""
+        """Remove a photo URL from the car's photos array and move its file to `deleted/`."""
         car = self.repository.get_car_by_id(car_id)
         if not car:
             raise ImageEntityNotFoundException("car", car_id)
         if data.url not in (car.photos or []):
             raise PhotoNotFoundException
-        return self.repository.remove_car_photo(car, data.url)
+        before = CAR_IMAGES.urls(car)
+        updated = self.repository.remove_car_photo(car, data.url)
+        CAR_IMAGES.release(car_id, before, CAR_IMAGES.urls(updated), self.repository.image_in_use)
+        return updated
 
     def set_driver_photo(self, driver_id: str, data: DriverPhotoSchema):
-        """Set or replace the profile photo for a driver."""
+        """Set or replace the profile photo for a driver; the replaced photo is moved to `deleted/`."""
         driver = self.repository.get_driver_by_id(driver_id)
         if not driver:
             raise ImageEntityNotFoundException("driver", driver_id)
         verify_new_images([data.url], [driver.photo], ImageEntityType.DRIVER_PHOTO, driver.id)
-        return self.repository.set_driver_photo(driver, data.url)
+        before = DRIVER_IMAGES.urls(driver)
+        updated = self.repository.set_driver_photo(driver, data.url)
+        DRIVER_IMAGES.release(driver_id, before, DRIVER_IMAGES.urls(updated), self.repository.image_in_use)
+        return updated
 
     def _assert_entity_exists(self, entity_type: ImageEntityType, entity_id: str) -> None:
         """Raise ImageEntityNotFoundException if the target entity does not exist."""

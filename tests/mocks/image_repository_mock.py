@@ -60,6 +60,7 @@ class ImageRepositoryMock:
         """Initialize the mock with default car and driver entities."""
         self.cars: list[Car] = [_default_car()]
         self.drivers: list[Driver] = [_default_driver()]
+        self.referenced_urls: set[str] = set()
 
     def reset(self):
         """Reset the mock state to its initial values."""
@@ -94,3 +95,7 @@ class ImageRepositoryMock:
         """Set the photo URL on the driver."""
         driver.photo = url
         return driver
+
+    def image_in_use(self, url: str) -> bool:
+        """Return True if the URL was flagged as referenced by another record."""
+        return url in self.referenced_urls

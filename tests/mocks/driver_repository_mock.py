@@ -68,6 +68,7 @@ class DriverRepositoryMock:
         self.folio_counter = 0
         self.deleted_proofs: list[str] = []
         self.proof_keys: dict[str, list[str]] = {}
+        self.referenced_urls: set[str] = set()
         self.reset()
 
     def reset(self):
@@ -77,6 +78,10 @@ class DriverRepositoryMock:
         self.folio_counter = 0
         self.deleted_proofs = []
         self.proof_keys = {}
+        self.referenced_urls = set()
+
+    def image_in_use(self, url: str) -> bool:
+        return url in self.referenced_urls
 
     def delete_address_proof(self, driver_id: str) -> list[str]:
         self.deleted_proofs.append(driver_id)

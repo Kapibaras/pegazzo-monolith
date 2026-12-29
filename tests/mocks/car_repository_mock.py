@@ -28,6 +28,7 @@ class CarRepositoryMock:
         self.contracts: list[Contract] = []
         self.history_car_ids: set[str] = set()
         self.hard_deleted_ids: list[str] = []
+        self.referenced_urls: set[str] = set()
 
     def reset(self):
         """Reset the mock state to its initial values."""
@@ -39,6 +40,7 @@ class CarRepositoryMock:
         self.contracts = []
         self.history_car_ids = set()
         self.hard_deleted_ids = []
+        self.referenced_urls = set()
 
     def get_by_id(self, car_id: str) -> Car | None:
         """Return the car with the given ID, or None."""
@@ -59,6 +61,10 @@ class CarRepositoryMock:
     def has_history(self, car_id: str) -> bool:
         """Return True if the car was flagged as having history."""
         return car_id in self.history_car_ids
+
+    def image_in_use(self, url: str) -> bool:
+        """Return True if the URL was flagged as referenced by another record."""
+        return url in self.referenced_urls
 
     def soft_delete_car(self, car: Car) -> Car:
         """Mark the car as soft-deleted and record the call."""
