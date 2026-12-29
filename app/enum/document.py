@@ -53,10 +53,9 @@ class DocumentAnalysisStatus(StrEnum):
 class DocumentErrorReason(StrEnum):
     """Enum for document analysis error reasons."""
 
-    LOW_RESOLUTION = "low_resolution"
     BLURRY = "blurry"
     TOO_DARK = "too_dark"
-    TOO_BRIGHT = "too_bright"
+    DOCUMENT_NOT_FOUND = "document_not_found"
     UNREADABLE = "unreadable"
     PROVIDER_UNAVAILABLE = "provider_unavailable"
     STUCK = "stuck"

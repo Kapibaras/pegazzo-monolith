@@ -25,6 +25,7 @@ repos:
     hooks:
       # Check for large files
       - id: check-added-large-files
+        exclude: ^app/documents/quality/models/doc_orientation\.onnx$
       # Check for git issues
       - id: check-merge-conflict
       # Check secrets in files

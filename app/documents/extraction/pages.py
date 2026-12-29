@@ -43,7 +43,8 @@ def _page_count(reader: PdfReader, max_pages: int) -> int:
     return len(reader.pages)
 
 
-def _read_pdf(data: bytes, max_pages: int) -> PdfReader:
+def read_pdf(data: bytes, max_pages: int) -> PdfReader:
+    """Open a PDF, rejecting encrypted or unreadable files and files over *max_pages* (declared page count first)."""
     try:
         reader = PdfReader(BytesIO(data))
         locked = reader.is_encrypted and not reader.decrypt("")
@@ -81,7 +82,7 @@ def prepare_file(file: ExtractionFile, strategy: Any, max_pages: int = DEFAULT_M
     if file.mime_type != PDF_MIME_TYPE:
         return PreparedFile(data=file.data, mime_type=file.mime_type, pages=None, pages_sent=1)
 
-    reader = _read_pdf(file.data, max_pages)
+    reader = read_pdf(file.data, max_pages)
     total = len(reader.pages)
     if total == 0:
         msg = "The PDF has no pages"

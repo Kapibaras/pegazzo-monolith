@@ -16,6 +16,7 @@ from app.config.constants import AnalysisConfig, DocumentConfig
 from app.documents.analysis import (
     FAILURE_RESPONSES,
     NO_MANUAL_ENTRY_REASONS,
+    QUALITY_REJECTION_DETAIL,
     AnalysisOutcome,
     failure_code,
     rejected_body,
@@ -537,7 +538,10 @@ class DocumentAnalysisService:
         if analysis.status == AnalysisStatus.CONSUMED.value:
             raise AnalysisConsumedException(analysis.id)
         if analysis.status in {AnalysisStatus.ANALYZED.value, AnalysisStatus.REJECTED.value} and analysis.result:
-            outcome = AnalysisOutcome(analysis.result["status_code"], analysis.result["body"])
+            body = analysis.result["body"]
+            if "reason" in body and "reasons" not in body:
+                body = {**body, "reasons": [body["reason"]], "file_index": None}
+            outcome = AnalysisOutcome(analysis.result["status_code"], body)
             log.emit(started, "stored", outcome.status_code)
             return respond(outcome, caller.role, analysis.status, analysis.reason)
         if analysis.status == AnalysisStatus.ANALYZING.value and (
@@ -630,12 +634,21 @@ class DocumentAnalysisService:
 
         step = time.monotonic()
         checked = []
-        for file in files:
+        log.entry["quality"] = []
+        for index, file in enumerate(files):
             quality = self.context.quality_gate.check(file.data, file.mime_type, data.declared_type)
+            log.entry["quality"].append({"file": index, "reasons": quality.reasons, **quality.metrics})
             if quality.reasons:
                 log.step("quality", step)
-                return [], self._store_rejection(analysis, quality.reasons[0], [], None)
-            checked.append(ExtractionFile(quality.data, file.mime_type))
+                return [], self._store_rejection(
+                    analysis,
+                    quality.reasons[0],
+                    [],
+                    QUALITY_REJECTION_DETAIL,
+                    reasons=quality.reasons,
+                    file_index=index,
+                )
+            checked.append(ExtractionFile(quality.data, quality.mime_type or file.mime_type))
         log.step("quality", step)
         return checked, None
 
@@ -716,8 +729,10 @@ class DocumentAnalysisService:
         reason: str,
         fields: list[str],
         detail: str | None,
+        reasons: list[str] | None = None,
+        file_index: int | None = None,
     ) -> AnalysisOutcome:
-        outcome = AnalysisOutcome(422, rejected_body(reason, fields, detail))
+        outcome = AnalysisOutcome(422, rejected_body(reason, fields, detail, reasons, file_index))
         analysis.status = AnalysisStatus.REJECTED.value
         analysis.reason = reason
         analysis.prefill = None

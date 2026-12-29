@@ -10,6 +10,7 @@ from .garage_repository_mock import GarageRepositoryMock
 from .guarantor_repository_mock import GuarantorRepositoryMock
 from .image_repository_mock import ImageRepositoryMock
 from .insurance_repository_mock import InsuranceRepositoryMock
+from .quality_gate_mock import PassThroughQualityGateMock
 from .user_repository_mock import UserRepositoryMock
 
 __all__ = [
@@ -25,5 +26,6 @@ __all__ = [
     "GuarantorRepositoryMock",
     "ImageRepositoryMock",
     "InsuranceRepositoryMock",
+    "PassThroughQualityGateMock",
     "UserRepositoryMock",
 ]

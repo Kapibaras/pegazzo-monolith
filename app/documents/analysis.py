@@ -111,13 +111,28 @@ def success_body(
     }
 
 
-def rejected_body(reason: str, fields: list[str], detail: str | None = None) -> dict[str, Any]:
-    """Body of a ``422`` (without ``manual_entry_allowed``, computed per request)."""
+QUALITY_REJECTION_DETAIL = "The file is not good enough to read; take or upload it again"
+
+
+def rejected_body(
+    reason: str,
+    fields: list[str],
+    detail: str | None = None,
+    reasons: list[str] | None = None,
+    file_index: int | None = None,
+) -> dict[str, Any]:
+    """Body of a ``422`` (without ``manual_entry_allowed``, computed per request).
+
+    ``reasons`` lists every reason (the quality gate can find several, ``reason`` is the first one) and
+    ``file_index`` is the file the quality gate rejected (``null`` for the other rejections).
+    """
     return {
         "detail": detail or "The document is not acceptable",
         "code": AnalysisErrorCode.ANALYSIS_REJECTED.value,
         "reason": reason,
+        "reasons": reasons or [reason],
         "fields": fields,
+        "file_index": file_index,
     }
 
 

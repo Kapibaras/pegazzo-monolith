@@ -317,7 +317,7 @@ Rules enforced by the promotion: analyzable types need `status = analyzed`; evid
    A stored `analyzed` result, or a `cross_check_conflict` rejection, is **validated again without the provider** when its context changes: the `entity_type` and `entity_id`, the related analyses that were **used** (a related analysis still running, rejected or of another user is ignored, and counts once it becomes usable) and the values of the entity that the cross-checks of the type compare (so corrected entity data clears a `cross_check_conflict`). The context is stored in `result.context`; every other rejection is about the document itself and stays final.
 3. Claim: an atomic conditional update, only while the status is still the one read (so a claim given back restores exactly it), sets `analyzing`, `analysis_started_at` and `attempts + 1` and **commits**, so no lock is held during the provider call and two requests never pay twice. It only claims while `attempts < AI_MAX_ANALYSIS_RUNS`; a CHECK constraint keeps `analysis_started_at` set while `analyzing`.
 4. Download (`download_document`): the `etag` of each read is stored in `files[i].etag` (the promotion copies only that version).
-5. Quality gate (`QualityGate`, pass-through until PGZ-165): its first reason rejects the file (`422`).
+5. Quality gate (`DocumentQualityGate`, see below): the first rejected file answers `422` with all its reasons and the model is not called; otherwise each file goes on as returned by the gate (a photo turned upright is sent as JPEG).
 6. Extraction with `extract_with_retries`. The endpoint is `async`: steps 1–5 and 7–8 run in worker threads, the database connection goes back to the pool before the provider call, and the extraction is awaited on the event loop.
 7. Level 1 + level 2 validation with the context; the insurer catalog comes from the insurance table.
 8. Persist and respond. The outcome is stored only while this request still owns the claim (same `analysis_started_at`); otherwise the newer state is returned. An unexpected error gives the claim back: before the provider was called, the previous status (`uploaded` or `failed`) with the run refunded; after a provider call (or an error inside the extraction), `failed` with the run charged, so a repeated internal error can never pay the provider without limit. `manual_entry_allowed` is computed for the caller on every response, never stored.
@@ -342,7 +342,7 @@ A run is charged (`attempts`) only when the provider was really called and the f
 | Status | When | Body |
 |---|---|---|
 | `200` | Acceptable document | `analysis_id`, `declared_type`, `detected_type`, `fields`, `prefill`, `warnings` (each with `form_fields`), `expiry_date` |
-| `422` | Not acceptable (no prefill) | `detail`, `code: analysis_rejected`, `reason`, `fields`, `manual_entry_allowed` |
+| `422` | Not acceptable (no prefill) | `detail`, `code: analysis_rejected`, `reason` (the first of `reasons`), `reasons`, `fields`, `file_index` (the file the quality gate rejected, else `null`), `manual_entry_allowed`; a rejection stored before `reasons` existed is answered with `reasons: [reason]` and `file_index: null` |
 | `503` | Could not be completed (the same id can be retried until its runs are spent) | `detail`, `code`, `manual_entry_allowed` |
 | `409` | `analysis_consumed`, `analysis_in_progress`, `analysis_attempts_exceeded` (+ `manual_entry_allowed`) | `detail`, `code` |
 | `500` | Unexpected error (the claim is given back; the run is charged when the provider was already called) | `detail` |
@@ -361,7 +361,7 @@ A run is charged (`attempts`) only when the provider was really called and the f
 | `input` | `rejected` | `422 unreadable` | info |
 | `content_blocked` | `rejected` | `422 document_not_processable` | warning log with the block reason |
 
-Level-2 rejections (`wrong_document`, `missing_key_fields`, `validation_failed`, `cross_check_conflict`) and quality reasons (`low_resolution`, `blurry`, `too_dark`, `too_bright`) are `422` too.
+Level-2 rejections (`wrong_document`, `missing_key_fields`, `validation_failed`, `cross_check_conflict`) and quality reasons (`unreadable`, `document_not_found`, `too_dark`, `blurry`) are `422` too.
 
 ### Persistence
 
@@ -371,7 +371,7 @@ Cost: `input_tokens`, `output_tokens` and `estimated_cost` are the **total of ev
 
 ### Logging
 
-One line per request, `document_analysis {json}`: analysis id, declared and entity type, duration per step (`preconditions`, `download`, `quality`, `extraction`, `validation`, `persist`), attempts, outcome and status code; on provider errors also `error_class`, `provider_code`, `provider_status`, `provider_reason` and `alert`. Never extracted values, file contents, URLs or the key.
+One line per request, `document_analysis {json}`: analysis id, declared and entity type, duration per step (`preconditions`, `download`, `quality`, `extraction`, `validation`, `persist`), the quality metrics per file (`quality`: format class, reasons and numbers), attempts, outcome and status code; on provider errors also `error_class`, `provider_code`, `provider_status`, `provider_reason` and `alert`. Never extracted values, file contents, URLs or the key.
 
 ### Frontend flow
 
@@ -380,6 +380,37 @@ One line per request, `document_analysis {json}`: analysis id, declared and enti
 3. Save the section with `analysis_ids` (or `manual_analysis_ids` for an owner's manual entry); the section promotes the analyses.
 
 ---
+
+## 🖼️ Document quality gate (PGZ-165)
+
+`app/documents/quality/`: checks every file **before** it is sent to Gemini. The gate is **permissive**: it rejects only files that are clearly unusable, and the strict per-document validation plus the user's confirmation of the prefill protect against wrong extractions (decision and measurements in the Confluence page "PGZ-203 — Spike outcome: document quality gate before Gemini").
+
+### Checks
+
+| Reason | When | Tip for the user (frontend) |
+|---|---|---|
+| `unreadable` | The file cannot be decoded (corrupt image or PDF), is over the pixel cap (16 MP PNG/WebP, 100 MP JPEG, read from the header) or the PDF is over the page limit of its type | "No pudimos abrir el archivo; súbelo de nuevo" |
+| `document_not_found` | Fewer than 6 text-like tiles: no document or no text visible | "Encuadra el documento completo" |
+| `too_dark` | Mean luminance of the text-like tiles under 20, or a near-black frame (also `document_not_found`) | "Toma la foto con más luz" |
+| `blurry` | Tile sharpness p90 under 1.0 (provisional) | "Toma la foto sin moverte y con el documento enfocado" |
+
+- **Metrics** (`metrics.py`): a grayscale copy with a 1600 px long side is split into 64 px tiles; only text-like tiles (standard deviation ≥ 18) count. Sharpness is the p90 of each tile's gradient energy (mean squared difference of neighbouring pixels) divided by its standard deviation. Glare (share of text tiles whose darkest 5 % is lighter than 110), motion anisotropy, brightness, resolution, EXIF rotation and the detected angle are **logged only**.
+- **All reasons** of a file are reported (`reasons`), in the order above; the gate stops at the first rejected file (`file_index`).
+- **Large JPEGs** are decoded with Pillow's draft mode (long side ≥ 2048 px), so a 50 MP photo is never decoded at full size.
+- **Photos turned upright**: the EXIF orientation is always applied; then a small ONNX model (`models/doc_orientation.onnx`, PP-LCNet doc orientation, Apache-2.0, provenance in `models/README.md`) detects 0/90/180/270° and the photo is rotated only with confidence ≥ 0.85 (on our samples turned to the four angles: no wrong rotation from 0.8 up, the highest wrong guess was 0.79). A turned photo is sent as JPEG (quality 95, long side ≤ 4096 px); an untouched photo is sent as uploaded. The model runs only on files that passed the checks. There is no perspective correction (the classic contour detection missed most real photos in the spike).
+- **PDFs**: only the pages of the type's page strategy are checked, after the page limit (read from the declared page count first). Every selected page is rendered at 200 DPI (scaled down to stay ≤ 8 MP) and measured, with or without a text layer: only the image quality decides (a scan with an OCR layer or a scanning-app watermark is judged like any other scan; born-digital pages measure far above the threshold). The PDF is always sent unchanged.
+- **Failures**: bad input is `unreadable`; an unexpected error inside the gate is logged and the file is sent unchanged (fail open).
+- **Resources**: everything runs in the worker thread of the request, single-threaded (`onnxruntime` with one thread). Image libraries and the model load on the first analysis of each worker. Dependencies: `numpy`, `Pillow`, `pypdfium2` (no poppler binary) and `onnxruntime`; no OpenCV, PyMuPDF (AGPL), Tesseract or torch. The normalized image is never stored.
+
+### Thresholds and re-calibration
+
+`QualityConfig` (`app/config/constants.py`) holds the thresholds per format class: `card` (`CARD_TYPES`: INE, circulation card, driver's license) and `page` (every other type). Both classes use the same values today.
+
+The blur threshold is **provisional**. The spike's sharpness formula was not recorded, so it was re-calibrated on our consented samples (kept outside the repository): every good file must pass with margin (lowest good sharpness 1.9) and a Gaussian blur of σ ≥ 3 px at 1600 px, where small print is no longer legible, must be rejected (σ = 3 gives at most 1.0). To re-calibrate with production data:
+
+1. Collect the `quality` metrics of the `document_analysis` log lines together with the analysis outcome (accepted, or rejected by validation for missing or failed key fields).
+2. Reject only where at least 80 % of the rejected files are model failures and at most 5 % of good files are rejected (upper confidence bound ≤ 10 %), as in the spike.
+3. Change the value in `QualityConfig.THRESHOLDS` and the unit tests that pin it.
 
 ## 🔎 Document extraction service (Gemini)
 
