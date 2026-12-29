@@ -331,8 +331,71 @@ class TestNotAcceptable:
 
         assert response.status_code == 422
         assert response.json()["reason"] == "blurry"
+        assert response.json()["reasons"] == ["blurry"]
+        assert response.json()["file_index"] == 0
         assert response.json()["fields"] == []
+        assert response.json()["detail"] == "The file is not good enough to read; take or upload it again"
+        assert response.json()["manual_entry_allowed"] is True
         assert provider["calls"] == []
+
+    def test_quality_gate_reports_every_reason_of_the_rejected_file(self, authorized_client, provider, caplog):
+        class SecondFileGate:
+            def __init__(self):
+                self.calls = 0
+
+            def check(self, data, _content_type, _declared_type):
+                self.calls += 1
+                if self.calls == 2:
+                    return QualityResult(data=data, reasons=["too_dark", "blurry"], metrics={"sharpness_p90": 0.4})
+                return QualityResult(data=data, metrics={"sharpness_p90": 12.0})
+
+        app.dependency_overrides[get_quality_gate] = SecondFileGate
+        analysis = _analysis(authorized_client, "ine", files=2)
+        caplog.set_level(logging.INFO)
+
+        response = authorized_client.post(URL, json=_body(analysis, "driver"))
+
+        assert response.status_code == 422
+        assert response.json()["reason"] == "too_dark"
+        assert response.json()["reasons"] == ["too_dark", "blurry"]
+        assert response.json()["file_index"] == 1
+        assert provider["calls"] == []
+        stored = authorized_client.document_analysis_repo.analyses[analysis.id]
+        assert stored.reason == "too_dark"
+        [record] = [r for r in caplog.records if r.getMessage().startswith("document_analysis ")]
+        entry = json.loads(record.getMessage().removeprefix("document_analysis "))
+        assert entry["quality"] == [
+            {"file": 0, "reasons": [], "sharpness_p90": 12.0},
+            {"file": 1, "reasons": ["too_dark", "blurry"], "sharpness_p90": 0.4},
+        ]
+
+    def test_normalized_image_is_sent_with_its_mime_type(self, authorized_client, provider, storage):
+        class RotatingGate:
+            def check(self, _data, _content_type, _declared_type):
+                return QualityResult(data=b"upright-jpeg", mime_type="image/jpeg")
+
+        app.dependency_overrides[get_quality_gate] = RotatingGate
+        analysis = _analysis(authorized_client)
+        analysis.files = [{**analysis.files[0], "content_type": "image/png"}]
+        storage[0].return_value = StoredObject(size=100, content_type="image/png", etag=ETAG)
+        provider["runs"].append(_run(_extraction(CIRCULATION_CARD, "circulation_card")))
+
+        authorized_client.post(URL, json=_body(analysis))
+
+        [sent] = provider["calls"][0]["files"]
+        assert sent.data == b"upright-jpeg"
+        assert sent.mime_type == "image/jpeg"
+        assert authorized_client.document_analysis_repo.analyses[analysis.id].files[0]["content_type"] == "image/png"
+
+    def test_other_rejections_list_their_reason(self, authorized_client, provider):
+        analysis = _analysis(authorized_client)
+        provider["runs"].append(_run(_extraction({}, "circulation_card")))
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.status_code == 422
+        assert response.json()["reasons"] == [response.json()["reason"]]
+        assert response.json()["file_index"] is None
 
 
 @pytest.mark.usefixtures("storage")
@@ -496,7 +559,33 @@ class TestStoredResult:
         response = admin_authorized_client.post(URL, json=_body(analysis))
 
         assert response.status_code == 422
-        assert response.json() == {**body, "manual_entry_allowed": False}
+        assert response.json() == {
+            **body,
+            "reasons": ["missing_key_fields"],
+            "file_index": None,
+            "manual_entry_allowed": False,
+        }
+        assert provider["calls"] == []
+
+    def test_stored_422_with_reasons_is_returned_as_stored(self, authorized_client, provider):
+        body = {
+            "detail": "x",
+            "code": "analysis_rejected",
+            "reason": "too_dark",
+            "reasons": ["too_dark", "blurry"],
+            "fields": [],
+            "file_index": 1,
+        }
+        analysis = _analysis(
+            authorized_client,
+            status=AnalysisStatus.REJECTED.value,
+            reason="too_dark",
+            result={"status_code": 422, "body": body},
+        )
+
+        response = authorized_client.post(URL, json=_body(analysis))
+
+        assert response.json() == {**body, "manual_entry_allowed": True}
         assert provider["calls"] == []
 
     def test_consumed(self, authorized_client):

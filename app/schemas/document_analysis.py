@@ -94,10 +94,13 @@ class AnalysisRejectedSchema(BaseModel):
         ...,
         description=(
             "wrong_document, missing_key_fields, validation_failed, cross_check_conflict, unreadable, "
-            "document_not_processable or a quality reason (low_resolution, blurry, too_dark, too_bright)"
+            "document_not_processable or a quality reason (document_not_found, too_dark, blurry); "
+            "the first of `reasons`"
         ),
     )
+    reasons: list[str] = Field(..., description="Every reason; the quality gate can report several for one file")
     fields: list[str] = Field(..., description="Fields that are missing or failed")
+    file_index: int | None = Field(None, description="File rejected by the quality gate (0-based); null otherwise")
     manual_entry_allowed: bool = Field(..., description="Only an owner, and never for a wrong document")
 
 

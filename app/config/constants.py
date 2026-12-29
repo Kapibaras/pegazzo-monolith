@@ -35,6 +35,30 @@ class ExtractionConfig:
     BREAKER_REDIS_TIMEOUT_SECONDS = 1.0
 
 
+class QualityConfig:
+    """Quality gate checks run before extraction: work copy, tiles, caps and the thresholds per format class.
+
+    Every document type in ``CARD_TYPES`` uses the ``card`` thresholds, any other type the ``page`` ones.
+    """
+
+    WORK_LONG_SIDE = 1600
+    TILE_PX = 64
+    TEXT_TILE_STD = 18.0
+    GLARE_INK_LUMINANCE = 110.0
+    MAX_PIXELS: ClassVar[dict[str, int]] = {"JPEG": 100_000_000, "PNG": 16_000_000, "WEBP": 16_000_000}
+    PDF_DPI = 200
+    PDF_RENDER_MAX_PIXELS = 8_000_000
+    ORIENTATION_MIN_CONFIDENCE = 0.85
+    OUTPUT_LONG_SIDE = 4096
+    JPEG_DRAFT_LONG_SIDE = 2048
+    OUTPUT_JPEG_QUALITY = 95
+    CARD_TYPES = frozenset({"ine", "circulation_card", "driver_license"})
+    THRESHOLDS: ClassVar[dict[str, dict[str, float]]] = {
+        "card": {"dark_luminance": 20.0, "min_text_tiles": 6, "blur_p90": 1.0},
+        "page": {"dark_luminance": 20.0, "min_text_tiles": 6, "blur_p90": 1.0},
+    }
+
+
 class AnalysisConfig:
     """Synchronous document analysis endpoint configuration."""
 

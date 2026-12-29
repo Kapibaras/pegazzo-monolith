@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 import app.database.events
 from app.dependencies import RepositoryFactory
+from app.documents.quality import get_quality_gate
 from app.enum.auth import Role
 from app.main import app
 from app.models.users import User
@@ -24,6 +25,7 @@ from tests.mocks import (
     GuarantorRepositoryMock,
     ImageRepositoryMock,
     InsuranceRepositoryMock,
+    PassThroughQualityGateMock,
     UserRepositoryMock,
 )
 from tests.unit.sqlite_session import analysis_db  # noqa: F401 - shared fixture
@@ -131,6 +133,7 @@ def _dependency_overrides():
         RepositoryFactory.guarantor_repository: lambda: guarantor_repo_mock,
         RepositoryFactory.garage_repository: lambda: garage_repo_mock,
         RepositoryFactory.image_repository: lambda: image_repo_mock,
+        get_quality_gate: PassThroughQualityGateMock,
     }
 
 

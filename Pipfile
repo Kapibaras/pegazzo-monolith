@@ -25,6 +25,10 @@ psycopg2-binary = "*"
 google-genai = "==2.24.0"
 pypdf = "==7.2.0"
 email-validator = "==2.4.0"
+numpy = "==2.6.0"
+pillow = "==13.0.0"
+pypdfium2 = "==5.16.1"
+onnxruntime = "==1.32.0"
 
 [dev-packages]
 pytest = "*"
