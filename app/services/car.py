@@ -34,7 +34,7 @@ from app.schemas.car import (
 )
 from app.schemas.user import ActionSuccess
 from app.services.car_insurance_policy import to_policy_schema
-from app.services.uploads import verify_new_images
+from app.services.uploads import CAR_IMAGES, verify_new_images
 from app.storage import r2
 from app.utils.car import legal_owner_error
 from app.utils.dates import compute_expiry_status
@@ -227,7 +227,8 @@ class CarService:
     def update_car(self, car_id: str, data: CarUpdateSchema, user_role: str) -> Car:
         """Update a car partially (status excluded), re-validating uniqueness, dates and foreign keys.
 
-        Only an owner can change a document-sourced field (`field_requires_owner`).
+        Only an owner can change a document-sourced field (`field_requires_owner`). Replaced or cleared
+        images are moved to `deleted/` after the commit.
         """
         car = self._get_active_car(car_id)
 
@@ -273,12 +274,15 @@ class CarService:
         verify_new_images([changes.get("agency_image")], [car.agency_image], ImageEntityType.CAR_AGENCY_IMAGE, car.id)
         verify_new_images(changes.get("photos") or [], car.photos or [], ImageEntityType.CAR_PHOTO, car.id)
 
+        before = CAR_IMAGES.urls(car)
         for field, value in changes.items():
             setattr(car, field, value)
         if associate is not None:
             car.associate = [associate]
 
-        return self.repository.update_car(car)
+        updated = self.repository.update_car(car)
+        CAR_IMAGES.release(car_id, before, CAR_IMAGES.urls(updated), self.repository.image_in_use)
+        return updated
 
     def update_status(self, car_id: str, new_status: CarStatus) -> Car:
         """Change the status of a car; ARCHIVED is only set by `archive_car`."""
@@ -325,34 +329,14 @@ class CarService:
             self.repository.soft_delete_car(car)
             return ActionSuccess(message=f"Car '{car_id}' was deleted (history preserved)")
 
-        image_urls = self._own_image_urls(car)
+        image_urls = CAR_IMAGES.urls(car)
         document_keys = self.repository.hard_delete_car(car)
 
         for key in document_keys:
             self._safe_storage_call(r2.soft_delete_document, key)
-        for url in image_urls:
-            self._safe_storage_call(r2.soft_delete_image, url)
+        CAR_IMAGES.release(car_id, image_urls, [], self.repository.image_in_use)
 
         return ActionSuccess(message=f"Car '{car_id}' was deleted")
-
-    @staticmethod
-    def _own_image_urls(car: Car) -> list[str]:
-        """Return the car's image URLs that live under its own storage folders.
-
-        `agency_image` and `photos` can be set from the client via PATCH, so a URL may point to another
-        entity's file. Only files uploaded for this car (`car_photo/<id>/` or `car_agency_image/<id>/`)
-        are safe to move; anything else is skipped and logged.
-        """
-        prefixes = tuple(
-            r2.get_image_public_url(f"{entity_type}/{car.id}/")
-            for entity_type in (ImageEntityType.CAR_AGENCY_IMAGE, ImageEntityType.CAR_PHOTO)
-        )
-        urls = [u for u in [car.agency_image, *(car.photos or [])] if u]
-        own = [u for u in urls if u.startswith(prefixes)]
-        for url in urls:
-            if url not in own:
-                logger.warning("Skipping image '%s' of car '%s': it is not stored under the car's own folder", url, car.id)
-        return own
 
     @staticmethod
     def _safe_storage_call(func, arg: str) -> None:

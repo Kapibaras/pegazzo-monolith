@@ -1,9 +1,12 @@
 import re
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.config import UPLOADS
+from app.enum.crm import ImageEntityType
 from app.errors import PegazzoException
 from app.errors.document_analysis import EmptyFileException, FileTooLargeException
 from app.errors.upload import (
@@ -69,6 +72,49 @@ def verify_new_images(urls: Iterable[str | None], current: Iterable[str | None],
     for url in urls:
         if url and url not in known:
             verify_image_upload(url, entity_type, entity_id)
+
+
+@dataclass(frozen=True)
+class ImageOwner:
+    """The image fields and storage folders of one kind of entity (a car or a driver)."""
+
+    label: str
+    folders: tuple[ImageEntityType, ...]
+    urls: Callable[[Any], list[str | None]]
+
+    def release(
+        self,
+        entity_id: str,
+        before: Iterable[str | None],
+        after: Iterable[str | None],
+        in_use: Callable[[str], bool],
+    ) -> None:
+        """Move to `deleted/` the images in *before* that are not in *after*, after the change is committed (best effort).
+
+        Only files under the entity's own folders are moved, and only when no car or driver (soft-deleted ones
+        included) still references them. Failures are logged and never fail the request.
+        """
+        kept = {url for url in after if url}
+        prefixes = tuple(r2.get_image_public_url(f"{folder}/{entity_id}/") for folder in self.folders)
+        for url in dict.fromkeys(url for url in before if url and url not in kept):
+            if not url.startswith(prefixes):
+                logger.warning("Skipping an image of %s '%s': it is not stored under its own folder", self.label, entity_id)
+                continue
+            try:
+                if in_use(url):
+                    logger.info("Keeping an image of %s '%s': another record still references it", self.label, entity_id)
+                    continue
+                r2.soft_delete_image(url)
+            except Exception as ex:  # noqa: BLE001, RUF100
+                logger.error("Storage cleanup failed for an image of %s '%s': %s", self.label, entity_id, ex, exc_info=True)
+
+
+CAR_IMAGES = ImageOwner(
+    "car",
+    (ImageEntityType.CAR_AGENCY_IMAGE, ImageEntityType.CAR_PHOTO),
+    lambda car: [car.agency_image, *(car.photos or [])],
+)
+DRIVER_IMAGES = ImageOwner("driver", (ImageEntityType.DRIVER_PHOTO,), lambda driver: [driver.photo])
 
 
 def _head(head: Callable[[str], StoredObject | None], key: str) -> StoredObject | None:

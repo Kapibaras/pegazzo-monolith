@@ -17,6 +17,7 @@ from app.models.incidence import Incidence, incidence_document_table
 from app.utils.logging_config import logger
 
 from .abstract import DBRepository
+from .image_references import image_in_use
 from .search import ranked_search, set_word_similarity_threshold, word_match
 
 _CAR_SORT_COLUMNS = {
@@ -92,6 +93,10 @@ class CarRepository(DBRepository):
             self.db.query(model.car_id).filter(model.car_id == car_id).first() is not None
             for model in (Contract, Transaction, Event, Incidence)
         )
+
+    def image_in_use(self, url: str) -> bool:
+        """Return True if any car or driver, soft-deleted ones included, still references the image URL."""
+        return image_in_use(self.db, url)
 
     def soft_delete_car(self, car: Car) -> Car:
         """Mark the car as deleted while keeping its data (used when the car has history)."""

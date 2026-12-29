@@ -1,9 +1,11 @@
+import logging
 from datetime import UTC, datetime
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from app.config import UPLOADS
+from app.errors.database import DBOperationError
 from app.storage.r2 import StoredObject
 
 PRESIGNED_PUT_URL = "https://r2.example.com/image-presigned-put"
@@ -412,3 +414,128 @@ class TestImageUploadLimits:
 
         assert response.status_code == 200
         stored_uploads.head_image.assert_not_called()
+
+
+OLD_UUID = "5d2e8f1a-3b4c-4d6e-8f9a-0b1c2d3e4f5a"
+OLD_AGENCY_URL = f"https://pub.example.com/car_agency_image/CAR001/{OLD_UUID}.jpg"
+OLD_PHOTO_URL = f"https://pub.example.com/car_photo/CAR001/{OLD_UUID}.jpg"
+OLD_DRIVER_PHOTO_URL = f"https://pub.example.com/driver_photo/DRV001/{OLD_UUID}.jpg"
+
+
+@pytest.mark.usefixtures("authorized_client", "stored_uploads")
+class TestReleaseReplacedImages:
+    """Replaced or removed images are moved to deleted/ after the change is saved."""
+
+    def _replace_agency_image(self, authorized_client):
+        return authorized_client.patch(f"/pegazzo/management/images/cars/{CAR_ID}/agency-image", json={"url": AGENCY_URL})
+
+    def _remove_photo(self, authorized_client, url):
+        return authorized_client.request("DELETE", f"/pegazzo/management/images/cars/{CAR_ID}/photos", json={"url": url})
+
+    def test_replaced_agency_image_is_moved(self, authorized_client, stored_uploads):
+        authorized_client.image_repo.get_car_by_id(CAR_ID).agency_image = OLD_AGENCY_URL
+
+        response = self._replace_agency_image(authorized_client)
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_called_once_with(OLD_AGENCY_URL)
+
+    def test_reattaching_the_same_agency_image_moves_nothing(self, authorized_client, stored_uploads):
+        authorized_client.image_repo.get_car_by_id(CAR_ID).agency_image = AGENCY_URL
+
+        response = self._replace_agency_image(authorized_client)
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_not_called()
+
+    def test_first_agency_image_moves_nothing(self, authorized_client, stored_uploads):
+        response = self._replace_agency_image(authorized_client)
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_not_called()
+
+    def test_removed_photo_is_moved(self, authorized_client, stored_uploads):
+        authorized_client.image_repo.get_car_by_id(CAR_ID).photos = [OLD_PHOTO_URL, PHOTO_URL]
+
+        response = self._remove_photo(authorized_client, OLD_PHOTO_URL)
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_called_once_with(OLD_PHOTO_URL)
+
+    def test_removed_photo_still_used_by_the_car_is_kept(self, authorized_client, stored_uploads):
+        car = authorized_client.image_repo.get_car_by_id(CAR_ID)
+        car.photos = [OLD_AGENCY_URL]
+        car.agency_image = OLD_AGENCY_URL
+
+        response = self._remove_photo(authorized_client, OLD_AGENCY_URL)
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_not_called()
+
+    def test_image_referenced_by_another_record_is_kept(self, authorized_client, stored_uploads):
+        authorized_client.image_repo.get_car_by_id(CAR_ID).agency_image = OLD_AGENCY_URL
+        authorized_client.image_repo.referenced_urls.add(OLD_AGENCY_URL)
+
+        response = self._replace_agency_image(authorized_client)
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_not_called()
+
+    def test_image_outside_the_own_folder_is_kept(self, authorized_client, stored_uploads, caplog):
+        foreign = f"https://pub.example.com/car_agency_image/CAR999/{OLD_UUID}.jpg"
+        authorized_client.image_repo.get_car_by_id(CAR_ID).agency_image = foreign
+
+        with caplog.at_level(logging.WARNING):
+            response = self._replace_agency_image(authorized_client)
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_not_called()
+        assert "Skipping an image of car 'CAR001'" in caplog.text
+        assert foreign not in caplog.text
+
+    def test_storage_failure_does_not_fail_the_request(self, authorized_client, stored_uploads, caplog):
+        authorized_client.image_repo.get_car_by_id(CAR_ID).agency_image = OLD_AGENCY_URL
+        stored_uploads.soft_delete_image.side_effect = RuntimeError("R2 down")
+
+        with caplog.at_level(logging.ERROR):
+            response = self._replace_agency_image(authorized_client)
+
+        assert response.status_code == 200
+        assert authorized_client.image_repo.get_car_by_id(CAR_ID).agency_image == AGENCY_URL
+        assert "Storage cleanup failed for an image of car 'CAR001'" in caplog.text
+
+    def test_reference_check_failure_does_not_fail_the_request(self, authorized_client, stored_uploads, monkeypatch):
+        authorized_client.image_repo.get_car_by_id(CAR_ID).agency_image = OLD_AGENCY_URL
+        monkeypatch.setattr(authorized_client.image_repo, "image_in_use", MagicMock(side_effect=RuntimeError("db down")))
+
+        response = self._replace_agency_image(authorized_client)
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_not_called()
+
+    def test_nothing_is_moved_when_the_save_fails(self, authorized_client, stored_uploads, monkeypatch):
+        authorized_client.image_repo.get_driver_by_id(DRIVER_ID).photo = OLD_DRIVER_PHOTO_URL
+        monkeypatch.setattr(
+            authorized_client.image_repo,
+            "set_driver_photo",
+            MagicMock(side_effect=DBOperationError("Error updating driver photo")),
+        )
+
+        response = authorized_client.patch(
+            f"/pegazzo/management/images/drivers/{DRIVER_ID}/photo",
+            json={"url": DRIVER_PHOTO_URL},
+        )
+
+        assert response.status_code == 500
+        stored_uploads.soft_delete_image.assert_not_called()
+
+    def test_replaced_driver_photo_is_moved(self, authorized_client, stored_uploads):
+        authorized_client.image_repo.get_driver_by_id(DRIVER_ID).photo = OLD_DRIVER_PHOTO_URL
+
+        response = authorized_client.patch(
+            f"/pegazzo/management/images/drivers/{DRIVER_ID}/photo",
+            json={"url": DRIVER_PHOTO_URL},
+        )
+
+        assert response.status_code == 200
+        stored_uploads.soft_delete_image.assert_called_once_with(OLD_DRIVER_PHOTO_URL)

@@ -267,6 +267,6 @@ def stored_uploads(monkeypatch):
     storage.head_document.return_value = StoredObject(size=1024, content_type="application/pdf")
     storage.head_image.return_value = StoredObject(size=1024, content_type="image/jpeg")
     monkeypatch.setattr(r2.R2, "PUBLIC_URL", IMAGES_PUBLIC_URL)
-    for name in ("head_document", "head_image", "delete_document", "delete_image"):
+    for name in ("head_document", "head_image", "delete_document", "delete_image", "soft_delete_image"):
         monkeypatch.setattr(r2, name, getattr(storage, name))
     return storage
