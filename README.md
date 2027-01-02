@@ -379,6 +379,14 @@ One line per request, `document_analysis {json}`: analysis id, declared and enti
 2. `POST .../analysis` with the `analysis_id`, the slot type and the form's `entity_type` (and the ids already analyzed in the same registration). Abort after about 65 s; on `409 analysis_in_progress` wait a few seconds and call again with the same id; on `422` / `503` show the reason and, if `manual_entry_allowed`, the manual entry (on `503` also "retry" with the same id). On `200`, show each warning on its `form_fields` inputs.
 3. Save the section with `analysis_ids` (or `manual_analysis_ids` for an owner's manual entry); the section promotes the analyses.
 
+### Load test (PGZ-167)
+
+`scripts/load_test_analysis.py` measures the endpoint under concurrency against **staging** (never production), with the real provider:
+
+1. `run`: N analyses at once per scenario (`--concurrency 1,5,10,20`), from a sample manifest kept outside the repository, with an owner account (`LOAD_TEST_PASSWORD` in the environment). `--repeat-check` sends every 200 / 422 analysis again to check that the stored result comes back without a new provider call. One JSON line per analysis.
+2. `report`: joins the results with the API log lines of the same period (`docker logs --since ...` of the staging container, collected after each batch because a redeploy loses them) and writes, per `--label` (one per run) and concurrency, p50 / p95 of the request (a client timeout counts with its waiting time), of each step and of the model time, provider errors, retries, the error rate with its 95 % interval, the cost per document and the throughput. The `extraction` step includes the wait for a provider slot and the retries; the model time is the sum of the provider calls.
+3. `cleanup`: copy the script and the results into `/app` of the API container and run it there; deletes the not consumed analyses of the results created by the test user and their temporary files (the hourly cleanup job removes them after 24 h anyway).
+
 ---
 
 ## 🔎 Document extraction service (Gemini)
